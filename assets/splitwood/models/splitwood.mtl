@@ -1,0 +1,50 @@
+# Firelight splitwood - material library for the cleaved-log variants.
+# Same three material names as assets/log_model/log.mtl: the D3D11 loaders whitelist them.
+# Paths are relative to this .mtl file. map_Kd/norm/map_Pr/map_ao are consumed by the renderers;
+# map_Bump/height are for tooling only.
+# log_bark       : CC0 Poly Haven pine bark (copied verbatim from assets/log_model/textures/bark_pine)
+# log_barewood   : procedurally baked cleaved hardwood (cleft_*.png, U=across fibre, V=along fibre)
+# log_endgrain   : procedurally baked ring-porous hardwood cross-section atlas (endgrain_atlas_*.png)
+newmtl log_bark
+Ka 0.045 0.038 0.030
+Kd 0.360 0.300 0.240
+Ks 0.020 0.020 0.020
+Ns 10.0
+Pr 0.707
+Pm 0.0
+d 1.0
+illum 2
+map_Kd textures/bark_pine/pine_bark_diff_2k.jpg
+norm textures/bark_pine/pine_bark_nor_dx_2k.jpg
+map_Pr textures/bark_pine/pine_bark_rough_2k.jpg
+map_ao textures/bark_pine/pine_bark_ao_2k.jpg
+
+newmtl log_endgrain
+Ka 0.080 0.060 0.038
+Kd 0.640 0.500 0.340
+Ks 0.020 0.020 0.020
+Ns 12.0
+Pr 0.800
+Pm 0.0
+d 1.0
+illum 2
+map_Kd textures/cleaved_hardwood/endgrain_atlas_albedo.png
+map_Bump -bm 1.0 textures/cleaved_hardwood/endgrain_atlas_height.png
+norm textures/cleaved_hardwood/endgrain_atlas_normal_dx.png
+map_Pr textures/cleaved_hardwood/endgrain_atlas_roughness.png
+map_ao textures/cleaved_hardwood/endgrain_atlas_ao.png
+
+newmtl log_barewood
+Ka 0.070 0.050 0.030
+Kd 0.560 0.420 0.270
+Ks 0.020 0.020 0.020
+Ns 12.0
+Pr 0.720
+Pm 0.0
+d 1.0
+illum 2
+map_Kd textures/cleaved_hardwood/cleft_albedo.png
+map_Bump -bm 1.0 textures/cleaved_hardwood/cleft_height.png
+norm textures/cleaved_hardwood/cleft_normal_dx.png
+map_Pr textures/cleaved_hardwood/cleft_roughness.png
+map_ao textures/cleaved_hardwood/cleft_ao.png

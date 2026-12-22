@@ -1,0 +1,81 @@
+name: Windows build and native tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Clean build (static CRT + embedded assets + tests)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean
+
+      - name: Native session selftest (CPU, deterministic)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force qa-output | Out-Null
+          .\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Isolated portability smoke (embedded pack + offscreen capture)
+        shell: pwsh
+        run: |
+          @'
+          import os, pathlib, shutil, subprocess, sys
+          root = pathlib.Path.cwd()
+          iso = root / "qa-output" / "ci-isolated"
+          cwd = root / "qa-output" / "ci-cwd"
+          cache = root / "qa-output" / "ci-cache"
+          for d in (iso, cwd, cache):
+              d.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(root / "bin" / "Firelight.exe", iso / "Firelight.exe")
+          env = os.environ.copy()
+          env["FIRELIGHT_CACHE_ROOT"] = str(cache)
+          env["FIRELIGHT_FORCE_NO_CUDA"] = "1"
+          exe = str(iso / "Firelight.exe")
+          log = root / "qa-output" / "ci-diagnose.log"
+          r = subprocess.run([exe, "--diagnose", "--log", str(log)], cwd=str(cwd), env=env, timeout=120)
+          print("diagnose exit", r.returncode, flush=True)
+          print(log.read_text(encoding="utf-8", errors="replace"), flush=True)
+          assert r.returncode == 0, "diagnose failed"
+          assert "diagnose: PASS" in log.read_text(encoding="utf-8", errors="replace")
+          assert sorted(p.name for p in iso.iterdir()) == ["Firelight.exe"], "exe folder was polluted"
+          png = root / "qa-output" / "ci-ready.png"
+          log2 = root / "qa-output" / "ci-ready.log"
+          r = subprocess.run([exe, "--capture", str(png), "--state", "ready", "--width", "960", "--height", "540", "--seed", "7", "--log", str(log2)], cwd=str(cwd), env=env, timeout=600)
+          print("capture exit", r.returncode, flush=True)
+          print(log2.read_text(encoding="utf-8", errors="replace")[-2000:] if log2.exists() else "(no log)", flush=True)
+          assert r.returncode == 0, "offscreen capture failed"
+          assert png.is_file() and png.stat().st_size > 10000, "capture png missing or tiny"
+          assert sorted(p.name for p in iso.iterdir()) == ["Firelight.exe"], "exe folder was polluted"
+          assert not list(cwd.iterdir()), "empty working directory was polluted"
+          print("PORTABILITY SMOKE PASS", flush=True)
+          '@ | python -
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firelight-windows-diagnostics
+          path: |
+            qa-output/session-selftest.json
+            qa-output/ci-*.log
+            qa-output/ci-ready.png
+          if-no-files-found: warn
+          retention-days: 7

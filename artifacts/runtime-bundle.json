@@ -1,0 +1,398 @@
+{
+  "schema": "firelight.runtime-bundle.v1",
+  "description": "Runtime shaders, meshes, and textures packed into the v0.1 single executable. Paths are relative to the repository root.",
+  "notes": [
+    "scripts/pack_assets.py verifies every file's byte count and SHA-256 against this inventory before packing.",
+    "The three gameplay/visual and Stage VIII shaders are also pinned directly in scripts/pack_assets.py; update both places deliberately if you change them.",
+    "Only files needed at runtime are listed here. Height maps, manifests, and asset-generation scripts remain in assets/ for provenance and contributors, but are not embedded."
+  ],
+  "summary": {
+    "file_count": 54,
+    "payload_bytes": 94597933,
+    "group_counts": {
+      "shaders": 6,
+      "splitwood_assets": 17,
+      "root_log_assets": 31
+    }
+  },
+  "files": [
+    {
+      "path": "src/firelight_render.hlsl",
+      "group": "shaders",
+      "role": "main vertex/pixel shader; includes the next four HLSL files",
+      "bytes": 62394,
+      "sha256": "18b9b1b5f74e037e3aa650443f3295eed1b03b0650a26ce13cadf8a2358bbff7"
+    },
+    {
+      "path": "src/log_burn_char.hlsl",
+      "group": "shaders",
+      "role": "pyrolysis / char-burn lighting include",
+      "bytes": 29716,
+      "sha256": "c5041d968529bcc4805646d4ae76d8ed216c2068f58655b0f84934566e6dd7e0"
+    },
+    {
+      "path": "src/legacy_fire.hlsl",
+      "group": "shaders",
+      "role": "legacy fire volume include (compiled; inactive while CF_MODE=1/contact path is selected)",
+      "bytes": 12710,
+      "sha256": "0fc7e538835968e4febd23a49dc9e551e7dde3ffcca90bfbea2ee878781e4c66"
+    },
+    {
+      "path": "src/contact_fire.hlsl",
+      "group": "shaders",
+      "role": "contact-rooted tongue + subtle smoke include",
+      "bytes": 18560,
+      "sha256": "11ea604b9012e1697a23cfa0b0c91ed3d84700ff8af9fec2b1e2e19cbb3daa85"
+    },
+    {
+      "path": "src/env_render.hlsl",
+      "group": "shaders",
+      "role": "firebox / hearth environment + contact-bounce shading include",
+      "bytes": 42596,
+      "sha256": "3f8fa0813616d928974ad9f561c911549fb2812bc6c2e2795c28a030c3bd4d13"
+    },
+    {
+      "path": "src/hud_overlay.hlsl",
+      "group": "shaders",
+      "role": "cached GDI+ HUD overlay shader",
+      "bytes": 1121,
+      "sha256": "ca7935fe7fc0e69503bd00ca3edee29d3d4568192234b755de974dd871ba9f03"
+    },
+    {
+      "path": "assets/splitwood/models/splitwood.mtl",
+      "group": "splitwood_assets",
+      "role": "materials for the four split-log variants",
+      "bytes": 1721,
+      "sha256": "e890875a98e9a886d56e4f3fb951eebf942ab115d5dcb49d3cfc5939e145fdc8"
+    },
+    {
+      "path": "assets/splitwood/models/split_quarter_oak.obj",
+      "group": "splitwood_assets",
+      "role": "real split-log mesh (rendered + convex-hull collision)",
+      "bytes": 3665932,
+      "sha256": "d39b299f3bfbd6db607453df65bd5c5502185810e4c387e1df0b94cb130f6ccf"
+    },
+    {
+      "path": "assets/splitwood/models/split_quarter_ash.obj",
+      "group": "splitwood_assets",
+      "role": "real split-log mesh (rendered + convex-hull collision)",
+      "bytes": 3766560,
+      "sha256": "3ce9a3a0de628617335b0d335e0c11060ddef7265f80918c5c563f35ffe11425"
+    },
+    {
+      "path": "assets/splitwood/models/split_half_birch.obj",
+      "group": "splitwood_assets",
+      "role": "real split-log mesh (rendered + convex-hull collision)",
+      "bytes": 4368296,
+      "sha256": "22b1ffa8a6818e7d12ac243e430a7adef0a59d08183425e4dbf4e51cf3053bac"
+    },
+    {
+      "path": "assets/splitwood/models/split_kindling_birch.obj",
+      "group": "splitwood_assets",
+      "role": "real split-log mesh (rendered + convex-hull collision)",
+      "bytes": 2810918,
+      "sha256": "43b9fc1e8725bbd22bcbe0ef767665925e987e0a5cecf21fcca9a03010cc47cc"
+    },
+    {
+      "path": "assets/splitwood/models/textures/bark_pine/pine_bark_diff_2k.jpg",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 3167561,
+      "sha256": "741f333ab9f8a0996d8a53905b5ac792fab77d7ccb8cac5fbaed8c99b9f6abd5"
+    },
+    {
+      "path": "assets/splitwood/models/textures/bark_pine/pine_bark_nor_dx_2k.jpg",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 4526173,
+      "sha256": "fd470b8c5fb438aecb5af277f9c34e564076ad642a1484175798f833ad8ec970"
+    },
+    {
+      "path": "assets/splitwood/models/textures/bark_pine/pine_bark_rough_2k.jpg",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 2085022,
+      "sha256": "a86618f6358a97410b15d226d0b3d52bb203aed8d9a29cfa355769b95df94d03"
+    },
+    {
+      "path": "assets/splitwood/models/textures/bark_pine/pine_bark_ao_2k.jpg",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 2874296,
+      "sha256": "c76f03e24de9f5bb826676b0c34bfa49e5d1ca240166a2811d2d3874d47d21bd"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/cleft_albedo.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 1787641,
+      "sha256": "81ca9d4fd6aa13ac8ea7a13828b88dcc20e681b6acfa41f58700bab7a6919f6b"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/cleft_normal_dx.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 1514964,
+      "sha256": "62ef994b2231cf9222e41767110ec3998637d61b3832f3eaa166803b46e9e875"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/cleft_roughness.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 579490,
+      "sha256": "bfc70d5dc6db6e54041e613bb5b0bb0be9961337800c5c66bc1c665a277d7368"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/cleft_ao.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 664039,
+      "sha256": "86e4b0bb54f97de6be1456022cfa7ee0e646a9de812e429eefc7e3724229c145"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/endgrain_atlas_albedo.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 7024706,
+      "sha256": "a5dccffbc949e0cc11f8dd8ea99b01a75e1c8ca3879b7d2c4478fd023b8b8f29"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/endgrain_atlas_normal_dx.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 5353138,
+      "sha256": "c27ec18f79dcd945c143f491d50f5560bac0a5de604c698caa97c876686a9a26"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/endgrain_atlas_roughness.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 2569705,
+      "sha256": "6a7eb6240d95ec931b709d84d5633eb405a98917e9d23543c04dfb4427b445f9"
+    },
+    {
+      "path": "assets/splitwood/models/textures/cleaved_hardwood/endgrain_atlas_ao.png",
+      "group": "splitwood_assets",
+      "role": "splitwood PBR map requested by splitwood.mtl",
+      "bytes": 985748,
+      "sha256": "4dbceab632e36a0ada723281b486815885ceaa84c7e51aab1d35d87c720d2148"
+    },
+    {
+      "path": "assets/log_model/log.obj",
+      "group": "root_log_assets",
+      "role": "round-log/rack-shelf source mesh (environment material root)",
+      "bytes": 1576877,
+      "sha256": "b2d7e520c44d874a7c15a339a5bb974caa7c5427f50779da6cad2bcfab6b96f6"
+    },
+    {
+      "path": "assets/log_model/log.mtl",
+      "group": "root_log_assets",
+      "role": "round-log materials; resolves the root bark/generated maps",
+      "bytes": 1264,
+      "sha256": "a6a07c0168c6cc0adb032380a60aa5e337c17a241bbd604d752112864eda024a"
+    },
+    {
+      "path": "assets/log_model/textures/bark_pine/pine_bark_diff_2k.jpg",
+      "group": "root_log_assets",
+      "role": "round-log/rack bark PBR map",
+      "bytes": 3167561,
+      "sha256": "741f333ab9f8a0996d8a53905b5ac792fab77d7ccb8cac5fbaed8c99b9f6abd5"
+    },
+    {
+      "path": "assets/log_model/textures/bark_pine/pine_bark_nor_dx_2k.jpg",
+      "group": "root_log_assets",
+      "role": "round-log/rack bark PBR map",
+      "bytes": 4526173,
+      "sha256": "fd470b8c5fb438aecb5af277f9c34e564076ad642a1484175798f833ad8ec970"
+    },
+    {
+      "path": "assets/log_model/textures/bark_pine/pine_bark_rough_2k.jpg",
+      "group": "root_log_assets",
+      "role": "round-log/rack bark PBR map",
+      "bytes": 2085022,
+      "sha256": "a86618f6358a97410b15d226d0b3d52bb203aed8d9a29cfa355769b95df94d03"
+    },
+    {
+      "path": "assets/log_model/textures/bark_pine/pine_bark_ao_2k.jpg",
+      "group": "root_log_assets",
+      "role": "round-log/rack bark PBR map",
+      "bytes": 2874296,
+      "sha256": "c76f03e24de9f5bb826676b0c34bfa49e5d1ca240166a2811d2d3874d47d21bd"
+    },
+    {
+      "path": "assets/log_model/generated/endgrain_albedo.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 1233910,
+      "sha256": "0df45f92e3eb1bb4ca42efb9820400dc19a4931ef756dc16114bd0c34e325d86"
+    },
+    {
+      "path": "assets/log_model/generated/endgrain_normal_dx.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 1520632,
+      "sha256": "29117e5e8c0041748cfb5990a89991a8218c6244792b40d486108e4258016143"
+    },
+    {
+      "path": "assets/log_model/generated/endgrain_roughness.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 424411,
+      "sha256": "293b8bf2753e170fc1d327457c981ef2f51f76b68e2aab062c516e9602927fc6"
+    },
+    {
+      "path": "assets/log_model/generated/barewood_albedo.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 116206,
+      "sha256": "3fe07c200c7f50e0227cfd4cfd8aa1198b23385d397fde51a8d1323b327da401"
+    },
+    {
+      "path": "assets/log_model/generated/barewood_normal_dx.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 125021,
+      "sha256": "986bccd0e942f374dccb6521137a8e61b9d942f51917659f196a4ce346122b82"
+    },
+    {
+      "path": "assets/log_model/generated/barewood_roughness.png",
+      "group": "root_log_assets",
+      "role": "round-log generated endgrain/barewood map",
+      "bytes": 38594,
+      "sha256": "a3400ec733cb5b5b4bbf079fce709fe1ca8042dafd16f146d987043d51fafd52"
+    },
+    {
+      "path": "assets/log_model/textures/charred_wood/japanese_wooden_wall_diff_2k.jpg",
+      "group": "root_log_assets",
+      "role": "char palette",
+      "bytes": 1751322,
+      "sha256": "6fb5e32fba93b489167ba1a4dd774fc2c1a00935cfda93fd2edd058c9d3d1ba1"
+    },
+    {
+      "path": "assets/log_model/textures/ash_burned_ground/burned_ground_01_diff_2k.jpg",
+      "group": "root_log_assets",
+      "role": "ash palette / environment ash map",
+      "bytes": 4127752,
+      "sha256": "3d7f67558e6ec57a50b56e196c37665ea4a1b3d7f8dc4049618f9002e08c109d"
+    },
+    {
+      "path": "assets/log_model/textures/ash_burned_ground/burned_ground_01_nor_dx_2k.jpg",
+      "group": "root_log_assets",
+      "role": "ash palette / environment ash map",
+      "bytes": 1453672,
+      "sha256": "227ccf4aefcaa546d23b8bf0147749329a279fdc9907e8cdcd5b90487095ea69"
+    },
+    {
+      "path": "assets/log_model/textures/ash_burned_ground/burned_ground_01_rough_2k.jpg",
+      "group": "root_log_assets",
+      "role": "ash palette / environment ash map",
+      "bytes": 1358903,
+      "sha256": "7ab3d961e8d6bf8ae56e993dc32df3b5466d257f4c7547e8739b91615f45d1a9"
+    },
+    {
+      "path": "assets/log_model/textures/ash_burned_ground/burned_ground_01_disp_2k.jpg",
+      "group": "root_log_assets",
+      "role": "ash palette / environment ash map",
+      "bytes": 657242,
+      "sha256": "c952251c285d68bb95aa9833b97c5681b57c8faf320b7b820282f43db00ea20f"
+    },
+    {
+      "path": "assets/log_model/textures/brick_fired_clay/medieval_red_brick_diff_2k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 3392093,
+      "sha256": "6115ef3edd7c27a68dce57606ac6050b60313262565dcdc473c9a2ba8fd421e7"
+    },
+    {
+      "path": "assets/log_model/textures/brick_fired_clay/medieval_red_brick_nor_dx_2k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 4714811,
+      "sha256": "4e5f87207f393745ee8f5ea65677ed07808bdadbf66ac38eb1636f6de66252c0"
+    },
+    {
+      "path": "assets/log_model/textures/brick_fired_clay/medieval_red_brick_rough_2k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 1709093,
+      "sha256": "49f2779dda535487e20e0459713be7bbfd1e449b1ec8940d58b4eeb187abbb20"
+    },
+    {
+      "path": "assets/log_model/textures/brick_fired_clay/medieval_red_brick_disp_2k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 1446841,
+      "sha256": "46cc1606c899a9b5442e08240a9631b3bb90228b5e784a8f59b4b1fd5d9cc044"
+    },
+    {
+      "path": "assets/log_model/textures/brick_fired_clay/medieval_red_brick_ao_2k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 2777792,
+      "sha256": "f88833bb87ea958d5c6ce6fbe4db966638425c9228d0802fa20565f13ede2095"
+    },
+    {
+      "path": "assets/log_model/textures/rock_surface/rock_surface_diff_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 886291,
+      "sha256": "07edda2bbe4715b01aae2e4bac9f21f204cf4aae37b4733ef01de33281e5e60e"
+    },
+    {
+      "path": "assets/log_model/textures/rock_surface/rock_surface_nor_dx_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 1161843,
+      "sha256": "1e1aa5b06f74d22734318cd93ecf49ffe7095c4b2307c5c9b3a4550207c6b1b7"
+    },
+    {
+      "path": "assets/log_model/textures/rock_surface/rock_surface_rough_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 642680,
+      "sha256": "ca710d895b01cf323bf00f53194c43504a39d2c964fbfc343c4f45c7d41b10dc"
+    },
+    {
+      "path": "assets/log_model/textures/rock_surface/rock_surface_disp_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 428135,
+      "sha256": "6fc41a2761ef40d7cc4b8a919418a9a432fe61d62648d299f141fef5265cb476"
+    },
+    {
+      "path": "assets/log_model/textures/rock_surface/rock_surface_ao_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 754688,
+      "sha256": "7da08b79db2105b6d42dd278a97d8b6428d838dbb07672a58829ddd406f41345"
+    },
+    {
+      "path": "assets/log_model/textures/sand_01/sand_01_diff_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 485088,
+      "sha256": "a73b90eaa6d675ef57e7d48a8cf23e1f412e353ab2e29cf73930b8ecd4e76875"
+    },
+    {
+      "path": "assets/log_model/textures/sand_01/sand_01_nor_dx_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 885343,
+      "sha256": "585f5e2e72b8e8a74ff422b84454d97ed50fcb562d0b422dcd0922f0e07ba3ed"
+    },
+    {
+      "path": "assets/log_model/textures/sand_01/sand_01_rough_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 189667,
+      "sha256": "ccb179b12c56a9032d60e4f4e2da690b3612a58e1784eb14576372690cdcd1cb"
+    },
+    {
+      "path": "assets/log_model/textures/sand_01/sand_01_disp_1k.jpg",
+      "group": "root_log_assets",
+      "role": "environment PBR map loaded for env_render (bound t6..t23)",
+      "bytes": 171703,
+      "sha256": "0829894a0e6c5b5c1208b1e50b1ad1d72ee5729412c1069c681b798ef80b2161"
+    }
+  ]
+}

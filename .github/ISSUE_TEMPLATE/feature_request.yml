@@ -1,0 +1,42 @@
+name: Realism or feature proposal
+description: Suggest a measurable improvement to Firelight
+title: "[Proposal]: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Realism improvements are welcome. Please describe the visible problem, how you would measure success, and how it respects the physics ↔ rendered-geometry invariant. A PR will need a short GIF from the real app (no mockups or AI frames), before/after notes, and a metric.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What looks wrong or limited today?
+      description: Be concrete about the state, camera, lighting, materials, or behavior. Reference a real v0.1 screenshot or capture state if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: What should change, where in the codebase, and what tradeoffs/risks do you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: How would we know it is better?
+      description: Metrics, capture states, before/after comparison plan, and regression checks. Note if it affects physics, portability, performance, or licenses.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Optional current-state evidence
+      description: Attach real current frames/GIF if helpful. AI-generated reference images or borrowed renders are not accepted as evidence.
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Contribution planning
+      options:
+        - label: I can provide a short GIF from the real application in a PR, with before/after notes and at least one metric.
+        - label: I have read AGENTS.md / CONTRIBUTING.md and understand that a visual-only hack around real physics/geometry is not acceptable.

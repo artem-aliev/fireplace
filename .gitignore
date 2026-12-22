@@ -1,0 +1,37 @@
+# Firelight build outputs
+/bin/
+/obj/
+/qa/
+/qa-output/
+/captures/
+/reports/
+/artifacts/pack-manifest.json
+/artifacts/embedded-files.txt
+
+# Compiler / linker intermediates at the repository root
+/*.obj
+/*.res
+/*.pdb
+/*.ilk
+/*.exp
+/*.log
+
+# Keep generated release binaries out of version control (attach them to GitHub Releases)
+/release/
+*.exe
+# The checked-in v0.1 release artifact is the only intentional binary.
+!/dist/Firelight.exe
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini
+.DS_Store

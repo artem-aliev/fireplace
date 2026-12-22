@@ -1,0 +1,33 @@
+name: Publish tagged Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+      - name: Verify bundled v0.1 executable checksum
+        shell: bash
+        run: |
+          cd dist
+          sha256sum -c Firelight.exe.sha256
+      - name: Create or update GitHub Release with the single executable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Firelight.exe dist/Firelight.exe.sha256 --clobber
+          else
+            gh release create "$TAG" dist/Firelight.exe dist/Firelight.exe.sha256 \
+              --title "Firelight $TAG" --generate-notes --notes-file RELEASE.md
+          fi

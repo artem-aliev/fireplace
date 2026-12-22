@@ -1,0 +1,730 @@
+{
+  "schema": "firelight.splitwood.asset.v1",
+  "generated_by": "experiments/splitwood/generate_splitwood.py",
+  "units": "metres",
+  "axes": "+X along piece (centred at 0), +Y up, +Z toward viewer",
+  "materials": {
+    "log_bark": "kind 0, bark arc, UV u=-theta/2pi+off, v=0.12+(x+0.21)*0.75/0.42+off (round-log texel density)",
+    "log_endgrain": "kind 1, sawn end caps; planar atlas UV = (0.5+z/0.300, 0.5+y/0.300) in virtual-trunk coords (pith at 0.5,0.5)",
+    "log_barewood": "kind 2, cleaved split faces; U across fibres 0.240 m per period, V along +X fibres 0.420 m per period"
+  },
+  "normal_map_convention": "DirectX tangent-space (green = image down). Vertex T=normalize(dP/du), B=normalize(dP/dv_img)=normalize(-dP/dv_obj).",
+  "uv_convention": "OBJ vt v=0 is bottom of image.",
+  "mass_density_kg_m3_assumed": 560.0,
+  "textures": {
+    "cleaved_face (log_barewood)": {
+      "height_mm_min": -0.5365275144577026,
+      "height_mm_max": 0.5485197901725769,
+      "height_mm_std": 0.171536386013031,
+      "albedo_mean_srgb": [
+        0.5373947024345398,
+        0.4432159960269928,
+        0.3359687030315399
+      ],
+      "roughness_mean": 0.7180101871490479,
+      "ao_mean": 0.8588172197341919,
+      "pin_knots": 3,
+      "grain_flow_warp_px_peak": 24.610266651428024,
+      "tile_metres_uv": [
+        0.24,
+        0.42
+      ],
+      "normal_strength": 1.0,
+      "normal_mean": [
+        0.5000144839286804,
+        0.49999263882637024,
+        0.9857133626937866
+      ],
+      "normal_mean_abs_tilt_xy": [
+        0.10410447418689728,
+        0.013794389553368092
+      ],
+      "height_stored_range_mm": [
+        -0.5365275144577026,
+        0.5485197901725769
+      ],
+      "files": [
+        "cleft_albedo.png",
+        "cleft_normal_dx.png",
+        "cleft_roughness.png",
+        "cleft_ao.png",
+        "cleft_height.png"
+      ],
+      "image_size": [
+        1024,
+        1024
+      ]
+    },
+    "endgrain_atlas (log_endgrain)": {
+      "height_mm_min": -1.122707486152649,
+      "height_mm_max": 0.13331162929534912,
+      "height_mm_std": 0.06553512811660767,
+      "albedo_mean_srgb": [
+        0.7394305467605591,
+        0.624445378780365,
+        0.4742102324962616
+      ],
+      "roughness_mean": 0.7896380424499512,
+      "ao_mean": 0.981865644454956,
+      "atlas_metres": 0.3,
+      "rings_at_127mm": 43.0,
+      "ring_exponent": 1.3,
+      "drying_checks": 12,
+      "pore_mean_mask": 0.01838112249970436,
+      "crack_area_fraction": 0.005787372589111328,
+      "normal_strength": 1.0,
+      "normal_mean": [
+        0.5000128149986267,
+        0.5004420876502991,
+        0.99778813123703
+      ],
+      "height_stored_range_mm": [
+        -1.122707486152649,
+        0.13331162929534912
+      ],
+      "files": [
+        "endgrain_atlas_albedo.png",
+        "endgrain_atlas_normal_dx.png",
+        "endgrain_atlas_roughness.png",
+        "endgrain_atlas_ao.png",
+        "endgrain_atlas_height.png"
+      ],
+      "image_size": [
+        2048,
+        2048
+      ]
+    }
+  },
+  "texture_files": [
+    {
+      "path": "textures/cleaved_hardwood/cleft_albedo.png",
+      "bytes": 1787641,
+      "sha256": "81ca9d4fd6aa13ac8ea7a13828b88dcc20e681b6acfa41f58700bab7a6919f6b"
+    },
+    {
+      "path": "textures/cleaved_hardwood/cleft_ao.png",
+      "bytes": 664039,
+      "sha256": "86e4b0bb54f97de6be1456022cfa7ee0e646a9de812e429eefc7e3724229c145"
+    },
+    {
+      "path": "textures/cleaved_hardwood/cleft_height.png",
+      "bytes": 525891,
+      "sha256": "883116634caad8580a48e16675354d7064309a0dceb0d52f1a6e22692cf5c78c"
+    },
+    {
+      "path": "textures/cleaved_hardwood/cleft_normal_dx.png",
+      "bytes": 1514964,
+      "sha256": "62ef994b2231cf9222e41767110ec3998637d61b3832f3eaa166803b46e9e875"
+    },
+    {
+      "path": "textures/cleaved_hardwood/cleft_roughness.png",
+      "bytes": 579490,
+      "sha256": "bfc70d5dc6db6e54041e613bb5b0bb0be9961337800c5c66bc1c665a277d7368"
+    },
+    {
+      "path": "textures/cleaved_hardwood/endgrain_atlas_albedo.png",
+      "bytes": 7024706,
+      "sha256": "a5dccffbc949e0cc11f8dd8ea99b01a75e1c8ca3879b7d2c4478fd023b8b8f29"
+    },
+    {
+      "path": "textures/cleaved_hardwood/endgrain_atlas_ao.png",
+      "bytes": 985748,
+      "sha256": "4dbceab632e36a0ada723281b486815885ceaa84c7e51aab1d35d87c720d2148"
+    },
+    {
+      "path": "textures/cleaved_hardwood/endgrain_atlas_height.png",
+      "bytes": 1453272,
+      "sha256": "2ac3bdb145ff8e6cfd800b2fc6124b1fe7fbbcca71b5f7bdf20dd00a563ef07d"
+    },
+    {
+      "path": "textures/cleaved_hardwood/endgrain_atlas_normal_dx.png",
+      "bytes": 5353138,
+      "sha256": "c27ec18f79dcd945c143f491d50f5560bac0a5de604c698caa97c876686a9a26"
+    },
+    {
+      "path": "textures/cleaved_hardwood/endgrain_atlas_roughness.png",
+      "bytes": 2569705,
+      "sha256": "6a7eb6240d95ec931b709d84d5633eb405a98917e9d23543c04dfb4427b445f9"
+    },
+    {
+      "path": "textures/bark_pine/pine_bark_ao_2k.jpg",
+      "bytes": 2874296,
+      "sha256": "c76f03e24de9f5bb826676b0c34bfa49e5d1ca240166a2811d2d3874d47d21bd"
+    },
+    {
+      "path": "textures/bark_pine/pine_bark_diff_2k.jpg",
+      "bytes": 3167561,
+      "sha256": "741f333ab9f8a0996d8a53905b5ac792fab77d7ccb8cac5fbaed8c99b9f6abd5"
+    },
+    {
+      "path": "textures/bark_pine/pine_bark_nor_dx_2k.jpg",
+      "bytes": 4526173,
+      "sha256": "fd470b8c5fb438aecb5af277f9c34e564076ad642a1484175798f833ad8ec970"
+    },
+    {
+      "path": "textures/bark_pine/pine_bark_rough_2k.jpg",
+      "bytes": 2085022,
+      "sha256": "a86618f6358a97410b15d226d0b3d52bb203aed8d9a29cfa355769b95df94d03"
+    }
+  ],
+  "variants": [
+    {
+      "name": "split_quarter_oak",
+      "title": "Quarter-split oak (94 deg wedge, 400 mm)",
+      "seed": 101,
+      "obj": "models/split_quarter_oak.obj",
+      "mtl": "models/splitwood.mtl",
+      "obj_sha256": "d39b299f3bfbd6db607453df65bd5c5502185810e4c387e1df0b94cb130f6ccf",
+      "obj_bytes": 3665932,
+      "length_m": 0.4,
+      "trunk_radius_R0_m": 0.118,
+      "arc_deg": 94.0,
+      "theta_a_deg": 131.0,
+      "theta_b_deg": 225.0,
+      "apex_offset_m": 0.0032,
+      "twist_deg_over_length": 4.5,
+      "end_tilt": {
+        "dx_per_y": 0.01,
+        "dx_per_z": 0.018
+      },
+      "bbox_min_m": [
+        -0.202161,
+        -0.049875,
+        -0.09509
+      ],
+      "bbox_max_m": [
+        0.200695,
+        0.068566,
+        0.088017
+      ],
+      "bbox_size_m": [
+        0.402856,
+        0.118441,
+        0.183107
+      ],
+      "pith_in_mesh_yz_m": [
+        0.071106,
+        -0.006692
+      ],
+      "pivot": "mid-length cross-section area centroid; x=0; Jolt hull / instance origin should use this same point",
+      "mid_cross_section_area_m2": 0.0118749,
+      "solid_volume_m3": 0.004659,
+      "estimated_mass_kg_at_560kg_m3": 2.609,
+      "vertices": 20563,
+      "triangles": 39516,
+      "triangles_by_material": {
+        "log_bark": 8192,
+        "log_endgrain": 604,
+        "log_barewood": 30720
+      },
+      "surface_area_m2": 0.200351,
+      "normal_check": {
+        "min_dot_face_normal_with_vertex_normals": 3.6965865251103427e-09,
+        "triangles_with_nonpositive_dot": 0
+      },
+      "tangent_check": {
+        "dot_cross_T_B_with_N_mean": 0.20546182501020585,
+        "dot_cross_T_B_with_N_min": -1.0000001360139885,
+        "dot_cross_T_B_with_N_max": 1.000000151672451,
+        "handedness": "positive on endgrain + face_b; negative on face_a / bark patches where u=-theta (same as round log) - renderer uses T,B as-is so bump mapping is correct either way"
+      },
+      "build_params": {
+        "name": "split_quarter_oak",
+        "seed": 101,
+        "L": 0.4,
+        "R0": 0.118,
+        "theta_a": 131.0,
+        "theta_b": 225.0,
+        "apex_mm": 3.2,
+        "apex_frac": 0.42,
+        "twist_deg": 4.5,
+        "taper": 0.035,
+        "tilt": [
+          0.01,
+          0.018
+        ],
+        "bow_mm": 1.05,
+        "relief_gain": 1.95,
+        "terraces": 3,
+        "ridges": 6,
+        "tears": 7,
+        "grooves": 4,
+        "broad": 2,
+        "twist_wobble_deg": 1.2,
+        "apex_wander_mm": 1.6,
+        "bark_bumps": 3,
+        "nb": 64,
+        "nf": 120,
+        "nx": 64,
+        "bark_u_off": 0.06,
+        "bark_v_off": 0.05,
+        "face_u": [
+          0.03,
+          0.43
+        ],
+        "face_v": [
+          0.04,
+          0.46
+        ],
+        "pick_weight": 0.3
+      },
+      "buffers": {
+        "file": "models/buffers/split_quarter_oak.npz",
+        "vertex_count": 20563,
+        "index_count": 118548,
+        "triangle_count": 39516,
+        "vertex_stride_bytes": 56,
+        "vertex_fields": {
+          "pos": "float32[3] (offset 0)",
+          "nrm": "float32[3] (offset 12)",
+          "tan": "float32[3] (offset 24)",
+          "bit": "float32[3] (offset 36)",
+          "uv": "float32[2] (offset 48)"
+        },
+        "tangent_convention": "T=normalize(dP/du), B=normalize(dP/dv_img)=normalize(-dP/dv_obj), accumulated per vertex from UVs exactly like final_renderer.cpp load_obj_clean(); fallback T=(1,0,0), B=(0,0,1)",
+        "tangent_non_orthogonal_note": "renderer orthonormalises T,B against the interpolated normal in the pixel shader; degenerate-UV triangles skipped: 0",
+        "groups": [
+          {
+            "material": "log_bark",
+            "kind": 0,
+            "start": 0,
+            "count": 24576
+          },
+          {
+            "material": "log_endgrain",
+            "kind": 1,
+            "start": 24576,
+            "count": 1812
+          },
+          {
+            "material": "log_barewood",
+            "kind": 2,
+            "start": 26388,
+            "count": 92160
+          }
+        ]
+      },
+      "pick_weight_hint": 0.3
+    },
+    {
+      "name": "split_quarter_ash",
+      "title": "Short fat quarter-split ash (88 deg wedge, 360 mm)",
+      "seed": 202,
+      "obj": "models/split_quarter_ash.obj",
+      "mtl": "models/splitwood.mtl",
+      "obj_sha256": "3ce9a3a0de628617335b0d335e0c11060ddef7265f80918c5c563f35ffe11425",
+      "obj_bytes": 3766560,
+      "length_m": 0.36,
+      "trunk_radius_R0_m": 0.132,
+      "arc_deg": 88.0,
+      "theta_a_deg": 139.0,
+      "theta_b_deg": 227.0,
+      "apex_offset_m": 0.0058,
+      "twist_deg_over_length": -5.5,
+      "end_tilt": {
+        "dx_per_y": -0.014,
+        "dx_per_z": -0.021
+      },
+      "bbox_min_m": [
+        -0.180293,
+        -0.052114,
+        -0.096729
+      ],
+      "bbox_max_m": [
+        0.183217,
+        0.078189,
+        0.098354
+      ],
+      "bbox_size_m": [
+        0.36351,
+        0.130304,
+        0.195083
+      ],
+      "pith_in_mesh_yz_m": [
+        0.083337,
+        0.00075
+      ],
+      "pivot": "mid-length cross-section area centroid; x=0; Jolt hull / instance origin should use this same point",
+      "mid_cross_section_area_m2": 0.0130785,
+      "solid_volume_m3": 0.0046718,
+      "estimated_mass_kg_at_560kg_m3": 2.6162,
+      "vertices": 21099,
+      "triangles": 40556,
+      "triangles_by_material": {
+        "log_bark": 8192,
+        "log_endgrain": 620,
+        "log_barewood": 31744
+      },
+      "surface_area_m2": 0.200397,
+      "normal_check": {
+        "min_dot_face_normal_with_vertex_normals": 4.6743585997640615e-08,
+        "triangles_with_nonpositive_dot": 0
+      },
+      "tangent_check": {
+        "dot_cross_T_B_with_N_mean": 0.2002822532384775,
+        "dot_cross_T_B_with_N_min": -1.0000000903349078,
+        "dot_cross_T_B_with_N_max": 1.0000001241542582,
+        "handedness": "positive on endgrain + face_b; negative on face_a / bark patches where u=-theta (same as round log) - renderer uses T,B as-is so bump mapping is correct either way"
+      },
+      "build_params": {
+        "name": "split_quarter_ash",
+        "seed": 202,
+        "L": 0.36,
+        "R0": 0.132,
+        "theta_a": 139.0,
+        "theta_b": 227.0,
+        "apex_mm": 5.8,
+        "apex_frac": 0.4,
+        "twist_deg": -5.5,
+        "taper": 0.026,
+        "tilt": [
+          -0.014,
+          -0.021
+        ],
+        "bow_mm": -0.9,
+        "relief_gain": 2.05,
+        "terraces": 4,
+        "ridges": 7,
+        "tears": 8,
+        "grooves": 4,
+        "broad": 2,
+        "twist_wobble_deg": 1.0,
+        "apex_wander_mm": 1.8,
+        "bark_bumps": 3,
+        "nb": 64,
+        "nf": 124,
+        "nx": 64,
+        "bark_u_off": 0.31,
+        "bark_v_off": 0.21,
+        "face_u": [
+          0.47,
+          0.11
+        ],
+        "face_v": [
+          0.31,
+          0.09
+        ],
+        "pick_weight": 0.28
+      },
+      "buffers": {
+        "file": "models/buffers/split_quarter_ash.npz",
+        "vertex_count": 21099,
+        "index_count": 121668,
+        "triangle_count": 40556,
+        "vertex_stride_bytes": 56,
+        "vertex_fields": {
+          "pos": "float32[3] (offset 0)",
+          "nrm": "float32[3] (offset 12)",
+          "tan": "float32[3] (offset 24)",
+          "bit": "float32[3] (offset 36)",
+          "uv": "float32[2] (offset 48)"
+        },
+        "tangent_convention": "T=normalize(dP/du), B=normalize(dP/dv_img)=normalize(-dP/dv_obj), accumulated per vertex from UVs exactly like final_renderer.cpp load_obj_clean(); fallback T=(1,0,0), B=(0,0,1)",
+        "tangent_non_orthogonal_note": "renderer orthonormalises T,B against the interpolated normal in the pixel shader; degenerate-UV triangles skipped: 0",
+        "groups": [
+          {
+            "material": "log_bark",
+            "kind": 0,
+            "start": 0,
+            "count": 24576
+          },
+          {
+            "material": "log_endgrain",
+            "kind": 1,
+            "start": 24576,
+            "count": 1860
+          },
+          {
+            "material": "log_barewood",
+            "kind": 2,
+            "start": 26436,
+            "count": 95232
+          }
+        ]
+      },
+      "pick_weight_hint": 0.28
+    },
+    {
+      "name": "split_half_birch",
+      "title": "Half-split birch (177 deg half-log, 420 mm)",
+      "seed": 303,
+      "obj": "models/split_half_birch.obj",
+      "mtl": "models/splitwood.mtl",
+      "obj_sha256": "22b1ffa8a6818e7d12ac243e430a7adef0a59d08183425e4dbf4e51cf3053bac",
+      "obj_bytes": 4368296,
+      "length_m": 0.42,
+      "trunk_radius_R0_m": 0.108,
+      "arc_deg": 177.0,
+      "theta_a_deg": 92.0,
+      "theta_b_deg": 269.0,
+      "apex_offset_m": 0.0068,
+      "twist_deg_over_length": 2.2,
+      "end_tilt": {
+        "dx_per_y": 0.008,
+        "dx_per_z": 0.016
+      },
+      "bbox_min_m": [
+        -0.211883,
+        -0.060362,
+        -0.108697
+      ],
+      "bbox_max_m": [
+        0.211802,
+        0.048823,
+        0.11624
+      ],
+      "bbox_size_m": [
+        0.423685,
+        0.109184,
+        0.224937
+      ],
+      "pith_in_mesh_yz_m": [
+        0.04682,
+        0.000274
+      ],
+      "pivot": "mid-length cross-section area centroid; x=0; Jolt hull / instance origin should use this same point",
+      "mid_cross_section_area_m2": 0.0172937,
+      "solid_volume_m3": 0.0072158,
+      "estimated_mass_kg_at_560kg_m3": 4.0408,
+      "vertices": 24315,
+      "triangles": 46796,
+      "triangles_by_material": {
+        "log_bark": 9216,
+        "log_endgrain": 716,
+        "log_barewood": 36864
+      },
+      "surface_area_m2": 0.275061,
+      "normal_check": {
+        "min_dot_face_normal_with_vertex_normals": 8.463715004189483e-08,
+        "triangles_with_nonpositive_dot": 0
+      },
+      "tangent_check": {
+        "dot_cross_T_B_with_N_mean": 0.19507664154018864,
+        "dot_cross_T_B_with_N_min": -1.0000001899241637,
+        "dot_cross_T_B_with_N_max": 1.0000001526647226,
+        "handedness": "positive on endgrain + face_b; negative on face_a / bark patches where u=-theta (same as round log) - renderer uses T,B as-is so bump mapping is correct either way"
+      },
+      "build_params": {
+        "name": "split_half_birch",
+        "seed": 303,
+        "L": 0.42,
+        "R0": 0.108,
+        "theta_a": 92.0,
+        "theta_b": 269.0,
+        "apex_mm": 6.8,
+        "apex_frac": 0.46,
+        "twist_deg": 2.2,
+        "taper": 0.04,
+        "tilt": [
+          0.008,
+          0.016
+        ],
+        "bow_mm": 0.85,
+        "relief_gain": 1.9,
+        "terraces": 4,
+        "ridges": 8,
+        "tears": 8,
+        "grooves": 5,
+        "broad": 3,
+        "twist_wobble_deg": 0.7,
+        "apex_wander_mm": 1.4,
+        "bark_bumps": 4,
+        "nb": 72,
+        "nf": 144,
+        "nx": 64,
+        "bark_u_off": 0.19,
+        "bark_v_off": 0.11,
+        "face_u": [
+          0.02,
+          0.24
+        ],
+        "face_v": [
+          0.02,
+          0.16
+        ],
+        "pick_weight": 0.22
+      },
+      "buffers": {
+        "file": "models/buffers/split_half_birch.npz",
+        "vertex_count": 24315,
+        "index_count": 140388,
+        "triangle_count": 46796,
+        "vertex_stride_bytes": 56,
+        "vertex_fields": {
+          "pos": "float32[3] (offset 0)",
+          "nrm": "float32[3] (offset 12)",
+          "tan": "float32[3] (offset 24)",
+          "bit": "float32[3] (offset 36)",
+          "uv": "float32[2] (offset 48)"
+        },
+        "tangent_convention": "T=normalize(dP/du), B=normalize(dP/dv_img)=normalize(-dP/dv_obj), accumulated per vertex from UVs exactly like final_renderer.cpp load_obj_clean(); fallback T=(1,0,0), B=(0,0,1)",
+        "tangent_non_orthogonal_note": "renderer orthonormalises T,B against the interpolated normal in the pixel shader; degenerate-UV triangles skipped: 0",
+        "groups": [
+          {
+            "material": "log_bark",
+            "kind": 0,
+            "start": 0,
+            "count": 27648
+          },
+          {
+            "material": "log_endgrain",
+            "kind": 1,
+            "start": 27648,
+            "count": 2148
+          },
+          {
+            "material": "log_barewood",
+            "kind": 2,
+            "start": 29796,
+            "count": 110592
+          }
+        ]
+      },
+      "pick_weight_hint": 0.22
+    },
+    {
+      "name": "split_kindling_birch",
+      "title": "Narrow kindling split (42 deg wedge, 300 mm)",
+      "seed": 404,
+      "obj": "models/split_kindling_birch.obj",
+      "mtl": "models/splitwood.mtl",
+      "obj_sha256": "43b9fc1e8725bbd22bcbe0ef767665925e987e0a5cecf21fcca9a03010cc47cc",
+      "obj_bytes": 2810918,
+      "length_m": 0.3,
+      "trunk_radius_R0_m": 0.128,
+      "arc_deg": 42.0,
+      "theta_a_deg": 134.0,
+      "theta_b_deg": 176.0,
+      "apex_offset_m": 0.0038,
+      "twist_deg_over_length": 6.2,
+      "end_tilt": {
+        "dx_per_y": 0.02,
+        "dx_per_z": 0.012
+      },
+      "bbox_min_m": [
+        -0.152254,
+        -0.05591,
+        -0.03985
+      ],
+      "bbox_max_m": [
+        0.14991,
+        0.070736,
+        0.058997
+      ],
+      "bbox_size_m": [
+        0.302164,
+        0.126647,
+        0.098846
+      ],
+      "pith_in_mesh_yz_m": [
+        0.072895,
+        -0.035649
+      ],
+      "pivot": "mid-length cross-section area centroid; x=0; Jolt hull / instance origin should use this same point",
+      "mid_cross_section_area_m2": 0.0059814,
+      "solid_volume_m3": 0.0017788,
+      "estimated_mass_kg_at_560kg_m3": 0.9961,
+      "vertices": 16007,
+      "triangles": 30676,
+      "triangles_by_material": {
+        "log_bark": 5632,
+        "log_endgrain": 468,
+        "log_barewood": 24576
+      },
+      "surface_area_m2": 0.117687,
+      "normal_check": {
+        "min_dot_face_normal_with_vertex_normals": 1.8243680481379809e-07,
+        "triangles_with_nonpositive_dot": 0
+      },
+      "tangent_check": {
+        "dot_cross_T_B_with_N_mean": 0.1827174234323287,
+        "dot_cross_T_B_with_N_min": -1.0000000863191578,
+        "dot_cross_T_B_with_N_max": 1.00000013077163,
+        "handedness": "positive on endgrain + face_b; negative on face_a / bark patches where u=-theta (same as round log) - renderer uses T,B as-is so bump mapping is correct either way"
+      },
+      "build_params": {
+        "name": "split_kindling_birch",
+        "seed": 404,
+        "L": 0.3,
+        "R0": 0.128,
+        "theta_a": 134.0,
+        "theta_b": 176.0,
+        "apex_mm": 3.8,
+        "apex_frac": 0.44,
+        "twist_deg": 6.2,
+        "taper": 0.022,
+        "tilt": [
+          0.02,
+          0.012
+        ],
+        "bow_mm": 0.9,
+        "relief_gain": 2.0,
+        "terraces": 3,
+        "ridges": 6,
+        "tears": 7,
+        "grooves": 4,
+        "broad": 2,
+        "twist_wobble_deg": 1.4,
+        "apex_wander_mm": 1.5,
+        "bark_bumps": 3,
+        "nb": 44,
+        "nf": 96,
+        "nx": 64,
+        "bark_u_off": 0.44,
+        "bark_v_off": 0.33,
+        "face_u": [
+          0.08,
+          0.36
+        ],
+        "face_v": [
+          0.17,
+          0.52
+        ],
+        "pick_weight": 0.2
+      },
+      "buffers": {
+        "file": "models/buffers/split_kindling_birch.npz",
+        "vertex_count": 16007,
+        "index_count": 92028,
+        "triangle_count": 30676,
+        "vertex_stride_bytes": 56,
+        "vertex_fields": {
+          "pos": "float32[3] (offset 0)",
+          "nrm": "float32[3] (offset 12)",
+          "tan": "float32[3] (offset 24)",
+          "bit": "float32[3] (offset 36)",
+          "uv": "float32[2] (offset 48)"
+        },
+        "tangent_convention": "T=normalize(dP/du), B=normalize(dP/dv_img)=normalize(-dP/dv_obj), accumulated per vertex from UVs exactly like final_renderer.cpp load_obj_clean(); fallback T=(1,0,0), B=(0,0,1)",
+        "tangent_non_orthogonal_note": "renderer orthonormalises T,B against the interpolated normal in the pixel shader; degenerate-UV triangles skipped: 0",
+        "groups": [
+          {
+            "material": "log_bark",
+            "kind": 0,
+            "start": 0,
+            "count": 16896
+          },
+          {
+            "material": "log_endgrain",
+            "kind": 1,
+            "start": 16896,
+            "count": 1404
+          },
+          {
+            "material": "log_barewood",
+            "kind": 2,
+            "start": 18300,
+            "count": 73728
+          }
+        ]
+      },
+      "pick_weight_hint": 0.2
+    }
+  ],
+  "integration_summary": {
+    "vertex_layout": "D3D11 FinalRenderer::Vertex {XMFLOAT3 p,n,t,b; XMFLOAT2 uv;} 56 bytes; .npz fields match (pos,nrm,tan,bit,uv) plus uint32 idx (material-grouped tri list) & group_start/group_count.",
+    "obj_parser": "only triangles, every face has v/vt/vn, material names are exactly log_bark/log_endgrain/log_barewood, MTL keys map_Kd/norm/map_Pr/map_ao present for all three.",
+    "fit_rule": "mesh origin is the piece pivot (x=0, cross-section centroid); choose radial scale kr = target_body_radius / R0 and axial scale kx = target_length / length_m; positions scale (x*kx, y*kr, z*kr). Build Jolt ConvexHullShape from the same scaled, welded OBJ vertices. Do NOT use the round-log MESH_CENTRE_X/pith offsets: the mesh is already centred on its pivot.",
+    "axis_mapping_used_by_stage4_vs": "render mesh +X -> body +Y, +Y -> body -X, +Z -> body +Z (bl = (-sp.y, sp.x, sp.z)); hull vertices must be mapped the same way."
+  }
+}

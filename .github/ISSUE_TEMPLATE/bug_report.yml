@@ -1,0 +1,68 @@
+name: Bug report
+description: Report a reproducible defect in Firelight v0.1 or a later build
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please attach real screenshots/GIFs when the problem is visible, and include logs where possible. Never post secrets or private paths.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Release tag, commit SHA, and Firelight.exe SHA-256 if known.
+      placeholder: v0.1 / commit / exe SHA-256
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the exact controls/inputs and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch ...
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows / GPU / backend / resolution
+      description: Windows version, CPU/GPU, driver, hardware D3D11 or WARP, window size, burn scale if relevant.
+      placeholder: Windows 11, RTX 3060 driver 610.88, hardware D3D11, 1440x810
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Attach real screenshots/GIFs and/or paste relevant `--diagnose`, F12, or `--log` excerpts. Note whether frames are hardware or WARP.
+      placeholder: Drag real captures here; paste log lines.
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: Frequency
+      options:
+        - Always
+        - Often
+        - Sometimes
+        - Once / not reproduced
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and included only real captures/logs, no secrets.
+          required: true
+        - label: I understand v0.1 is an unsigned prototype and WARP is expected to be slow.
+          required: true

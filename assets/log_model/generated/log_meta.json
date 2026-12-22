@@ -1,0 +1,196 @@
+{
+  "schema": "firelight.log-model.mesh.v1",
+  "generated_at": "2026-12-19T08:30:36+00:00",
+  "units": "metres",
+  "axes": "+X along log, +Y up, +Z toward viewer",
+  "uv_convention": "OBJ vt: v=0 bottom of image. Normal maps: DirectX (green = image down).",
+  "normal_map_tangent_frame": "T = dP/du, B = dP/dv_img (= -dP/dv_obj); T x B = outward N.",
+  "lods": {
+    "log": {
+      "obj": "log.obj",
+      "mtl": "log.mtl",
+      "spec": {
+        "name": "log",
+        "L": 0.42,
+        "R": 0.075,
+        "nx": 48,
+        "nt": 128,
+        "nr": 11,
+        "tiltL": 0.01,
+        "tiltR": 0.032,
+        "seed": 20261219
+      },
+      "stats": {
+        "vertices": 9139,
+        "triangles": 17664,
+        "outer_vertices": 6321,
+        "cap_vertices": 2818,
+        "degenerate_triangles": 0,
+        "signed_volume_m3": 0.007210081724940541,
+        "expected_cylinder_volume_m3": 0.007422012644105886,
+        "bbox_min": [
+          -0.22,
+          -0.07853,
+          -0.07568
+        ],
+        "bbox_max": [
+          0.242,
+          0.08091,
+          0.07568
+        ],
+        "outward_face_fraction_outer": 1.0,
+        "mean_abs_tangent_dot_normal": 0.11670058666984756,
+        "mean_abs_bitangent_dot_normal": 0.024596690096578108,
+        "tri_material_counts": {
+          "bark": 12192,
+          "endgrain": 5376,
+          "barewood": 96
+        },
+        "uv_min": [
+          -1.0,
+          0.015257591381669044
+        ],
+        "uv_max": [
+          0.965858519077301,
+          0.9983551502227783
+        ]
+      }
+    },
+    "log_lod1": {
+      "obj": "log_lod1.obj",
+      "mtl": "log.mtl",
+      "spec": {
+        "name": "log_lod1",
+        "L": 0.42,
+        "R": 0.075,
+        "nx": 24,
+        "nt": 64,
+        "nr": 6,
+        "tiltL": 0.01,
+        "tiltR": 0.032,
+        "seed": 20261219
+      },
+      "stats": {
+        "vertices": 2395,
+        "triangles": 4480,
+        "outer_vertices": 1625,
+        "cap_vertices": 770,
+        "degenerate_triangles": 0,
+        "signed_volume_m3": 0.0072012462387374175,
+        "expected_cylinder_volume_m3": 0.007422012644105886,
+        "bbox_min": [
+          -0.22,
+          -0.07853,
+          -0.07539
+        ],
+        "bbox_max": [
+          0.242,
+          0.08091,
+          0.07514
+        ],
+        "outward_face_fraction_outer": 1.0,
+        "mean_abs_tangent_dot_normal": 0.13841907841113732,
+        "mean_abs_bitangent_dot_normal": 0.029432600459363377,
+        "tri_material_counts": {
+          "bark": 3048,
+          "endgrain": 1408,
+          "barewood": 24
+        },
+        "uv_min": [
+          -1.0,
+          0.015257591381669044
+        ],
+        "uv_max": [
+          0.9651007652282715,
+          0.9983551502227783
+        ]
+      }
+    }
+  },
+  "baked_endgrain": {
+    "files": [
+      "endgrain_albedo.png",
+      "endgrain_normal_dx.png",
+      "endgrain_height.png",
+      "endgrain_roughness.png"
+    ],
+    "size": [
+      1024,
+      1024
+    ],
+    "uv_scale_m": 0.162,
+    "ring_centre_yz_m": [
+      0.005,
+      -0.004
+    ],
+    "ring_spacing_m": 0.0062,
+    "radial_crack_angles_rad": [
+      0.62,
+      2.01,
+      3.28,
+      4.55,
+      5.47
+    ]
+  },
+  "baked_barewood": {
+    "files": [
+      "barewood_albedo.png",
+      "barewood_normal_dx.png",
+      "barewood_height.png",
+      "barewood_roughness.png"
+    ],
+    "size": [
+      512,
+      512
+    ],
+    "note": "procedural pale split/peeled wood, fibres run along +V (log axis); U wraps seamlessly"
+  },
+  "materials": {
+    "log_bark": {
+      "maps": {
+        "albedo": "textures/bark_pine/pine_bark_diff_2k.jpg",
+        "normal_dx": "textures/bark_pine/pine_bark_nor_dx_2k.jpg",
+        "roughness": "textures/bark_pine/pine_bark_rough_2k.jpg",
+        "height": "textures/bark_pine/pine_bark_disp_2k.jpg",
+        "ao": "textures/bark_pine/pine_bark_ao_2k.jpg"
+      },
+      "uv": "u=-theta/2pi*1.0, v=0.12+xf*0.75"
+    },
+    "log_endgrain": {
+      "maps": {
+        "albedo": "generated/endgrain_albedo.png",
+        "normal_dx": "generated/endgrain_normal_dx.png",
+        "roughness": "generated/endgrain_roughness.png",
+        "height": "generated/endgrain_height.png"
+      },
+      "uv": "planar cap, S=0.162 m; left cap u mirrored"
+    },
+    "log_barewood": {
+      "maps": {
+        "albedo": "generated/barewood_albedo.png",
+        "normal_dx": "generated/barewood_normal_dx.png",
+        "roughness": "generated/barewood_roughness.png",
+        "height": "generated/barewood_height.png"
+      },
+      "uv": "same as bark; fibres baked along +V (log axis)"
+    }
+  },
+  "burn_constants": {
+    "BARK_U_REP": 1.0,
+    "BARK_V_REP": 0.75,
+    "BARK_V_OFF": 0.12,
+    "LOG_RADIUS": 0.075,
+    "LOG_LENGTH": 0.42,
+    "EG_CY": 0.005,
+    "EG_CZ": -0.004,
+    "EG_SPACING": 0.0062,
+    "EG_ANGLES": [
+      0.62,
+      2.01,
+      3.28,
+      4.55,
+      5.47
+    ],
+    "EG_UV_SCALE": 0.162
+  }
+}

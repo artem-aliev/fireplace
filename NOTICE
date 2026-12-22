@@ -1,0 +1,17 @@
+Firelight
+Copyright 2026 Artem Aliev (GitHub: artem-aliev)
+
+This product includes Jolt Physics v5.3.0, Copyright 2021 Jorrit Rouwe,
+licensed under the MIT License. See THIRD_PARTY_NOTICES.md and the upstream
+license text at vendor/JoltPhysics-5.3.0/LICENSE.
+
+This product includes textures from Poly Haven (https://polyhaven.com/),
+licensed under CC0 1.0 Universal. Attribution and source URLs are listed in
+THIRD_PARTY_NOTICES.md and assets/log_model/sources.json.
+
+The original Firelight source code, shaders, procedural asset-generation
+scripts, generated assets, documentation, and media captures are licensed
+under the Apache License, Version 2.0. See LICENSE.
+
+Third-party components remain under their own licenses. See
+THIRD_PARTY_NOTICES.md for details.
