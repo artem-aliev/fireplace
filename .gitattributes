@@ -1,0 +1,11 @@
+# The build pins exact byte sizes and SHA-256 hashes for shaders and assets.
+# Never perform EOL conversion on checkout, including on Windows runners.
+* -text
+
+# Keep binary assets explicit for tooling and GitHub diffs.
+*.png binary
+*.jpg binary
+*.gif binary
+*.exe binary
+*.lib binary
+*.obj binary
