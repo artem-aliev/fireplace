@@ -1,6 +1,6 @@
 # AGENTS.md — working rules for Firelight contributors (human and AI)
 
-These rules come from the Stage I–VIII development of Firelight. They replace
+These rules come from the development of Firelight up to v0.2. They replace
 older prototype notes that referred to removed experiments, stale controls, or
 documents outside this repository. Read this file, [docs/TESTING.md](docs/TESTING.md),
 and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing code.
@@ -58,10 +58,10 @@ features or a wall of impressive adjectives.
 - Keep the build self-contained: static CRT (`/MT`), static `lib/Jolt.lib`, no
   new runtime DLL dependencies. Do not depend on files outside the repo.
 - `scripts/pack_assets.py` is deterministic and intentionally strict. It checks
-  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; payload 94,614,439
-  bytes) against `artifacts/runtime-bundle.json` and pins three Stage VIII
-  shaders separately. Pack SHA-256 is
-  `0b28866ec263dc5b9ef00e635911766f4dbf1aae182c9541205efe6e6d0087b3`.
+  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; payload 94,635,140
+  bytes) against `artifacts/runtime-bundle.json` and pins the four modified
+  runtime shaders separately. Pack SHA-256 is
+  `7ee4778f3d55970d96b4ef4ae7acaa3a0860bfac4c9df0e500625e23ba6b5a08`.
 - If you deliberately edit a runtime shader/asset, update the inventory and the
   pinned size/SHA-256 in `pack_assets.py` together, rebuild, verify the pack
   hash, and record the intentional change. Never “fix” a pack error by copying
@@ -77,12 +77,13 @@ features or a wall of impressive adjectives.
 
 ## 4. Physics ↔ rendered geometry invariant
 
-Stage VIII exists because a previous version shrunk the mesh in the vertex
-shader and detached visual chunks while Jolt kept full-size original hulls.
+The collider-synchronized burn model exists because a previous version shrunk
+the mesh in the vertex shader and detached visual chunks while Jolt kept
+full-size original hulls.
 The result was floating logs, fake supports, and flame roots disconnected from
 the visible surface. Do not repeat that class of bug.
 
-- **One deformation, one source of truth.** `stage4::World::burnDeformFor(t)`
+- **One deformation, one source of truth.** `world::World::burnDeformFor(t)`
   defines the burn scale. Jolt hulls are rebuilt by `World::setLogBurn(id, t)`
   from the same extreme vertices and mesh→body transform; the renderer receives
   the same effective dimensions. Do not add a second visual shrink curve, a
@@ -177,11 +178,11 @@ the visible surface. Do not repeat that class of bug.
   timeouts. A WARP screenshot has a different performance profile from
   hardware, even if it shows the same feature. Keep the READMEs clear that a
   hardware Direct3D 11 GPU is strongly recommended for playable performance.
-- **CUDA is not used, required, or checked for.** There is no CUDA runtime or
-  driver requirement, no CUDA physics/render backend, and no detection code,
-  flags, log fields, or tests for it. All physics is `JoltPhysics-CPU`, always.
-  Diagnostics must describe that static policy without probing hardware or
-  drivers; do not imply that CUDA is used, required, or detectable at runtime.
+- **Physics is CPU-only.** No GPU-compute runtime or driver is used, required,
+  loaded, or checked; there is no GPU physics or render-compute backend, and no
+  detection code, flags, log fields, or tests for one. All physics is
+  `JoltPhysics-CPU`, always. Diagnostics must describe that static policy
+  without probing hardware or drivers.
 - Keep Jolt compile defines aligned with `lib/Jolt.lib` (AVX2/AVX/SSE4/FMA etc.).
   Changing them requires matching library rebuild/replacement and a documented
   CPU requirement. Do not silently add architecture-specific requirements.

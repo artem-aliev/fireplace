@@ -1,0 +1,3 @@
+// [stage10-shell] Splash backdrop, compiled separately from the runtime asset
+// pack so its bytes and the pack's pinned SHA-256 stay independent.
+201 RCDATA "splash_bg.jpg"

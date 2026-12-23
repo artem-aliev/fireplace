@@ -1,17 +1,17 @@
 // =============================================================================
-// Firelight Stage IV-final - game shaders (true 3D JoltPhysics firewood).
+// Firelight 3D-final - game shaders (true 3D JoltPhysics firewood).
 //
-// STAGE IV RENDER CONTRACT: every log drawn by VSMain/PSMain is a rigid body
+// 3D RENDER CONTRACT: every log drawn by VSMain/PSMain is a rigid body
 // of the live JoltPhysics world.  Its pose is a full 3D position + unit
 // quaternion (gBodyPose, gBodyQuat); there is no planar body layout and no
 // "presentation only" axis.  The rack boards are drawn by RackVS/RackPS as
-// textured boxes at the exact Jolt static colliders.  Stage III's flame /
+// textured boxes at the exact Jolt static colliders.  LEGACY's flame /
 // environment passes below are unchanged.
 //
-// Derived from experiments/stage3-combined/combined_render.hlsl (read-only):
+// Derived from the legacy combined renderer; historical experiment paths removed.
 // the log pass and the analytic backdrop keep their geometry/material layout.
 //
-// Stage3-flame revision (see reports/stage3-flame/README.md):
+// Legacy-flame revision:
 //   * linear HDR scene pass (logs + backdrop) -> R16G16B16A16_FLOAT;
 //   * fire is NO LONGER 64 additive teardrop billboards.  The CPU host still
 //     spawns its particles at the real physics contacts / hot surfaces; the
@@ -27,7 +27,7 @@
 //     flickering, distance-attenuated) instead of one uniform per-body glow;
 //   * BgPS lights the hearth wall/floor with the same particle emitters.
 //
-// stage3-flame round 2 (reports/stage3-flame/round2-README.md):
+// legacy-flame revision 2:
 //   * crisp density ridges + a much wider temperature field: deep orange bodies,
 //     narrow golden crests, height-dependent taper -> sharper, varied tongue tips;
 //   * bright-passed, much weaker bloom (only hot emission above 0.30 blooms);
@@ -35,7 +35,7 @@
 //   * thinner depth profile of the fuel columns so fire sits inside the pile
 //     silhouette instead of veiling the logs from the front.
 //
-// stage3-flame round 3 (reports/stage3-flame/round3-README.md):
+// legacy-flame revision 3:
 //   * phase-stable warm base body (gFireC.x density floor / gFireC.y base temperature)
 //     so sparse turbulence phases keep a golden-orange body instead of thin ribbons;
 //   * crest boost on the hot end of the temperature distribution (keeps p99 ~235+);
@@ -51,8 +51,8 @@
 //   gFlamePos/Data  = the contact-rooted flame particles (roots, widths, heights,
 //                     seeds, intensities, ages) from final_session.cpp.
 //
-// stage3-char pass (reports/stage3-char/README.md): the log pass now includes the
-// LOCAL variant experiments/stage3-final/log_burn_char.hlsl (a copy of the shared
+// char pass: the log pass now includes the
+// LOCAL variant src/log_burn_char.hlsl (a copy of an earlier local variant):
 // asset assets/log_model/log_burn.hlsl, which stays untouched).  Only the log
 // burn response changes; fire / bloom / composite / HUD are untouched.
 // =============================================================================
@@ -75,13 +75,13 @@ cbuffer FrameCB : register(b0) {
     float4 gParams;      // x = time, y = seed, z = exposure, w = emberGain
     float4 gRes;         // x = width, y = height, z = bodyCount, w = relief
     float4 gMisc;        // x = floorY, y = zBack, z = drawKind (0 bark,1 endgrain,2 barewood), w = bgFire
-    float4 gBodyPose[MAX_BODIES];    // stage4: world xyz of shape origin (mid-length), w = held flag
+    float4 gBodyPose[MAX_BODIES];    // 3D: world xyz of shape origin (mid-length), w = held flag
     float4 gBodyDims[MAX_BODIES];    // butt radius (m), total length (m), burn, baseContact
     float4 gBodyThermal[MAX_BODIES]; // heat, glow, fire, species
     float4 gBodyContact[MAX_BODIES * CONTACTS_PER_BODY]; // raw render-mesh-local xyz + weight
-    float4 gBodyQuat[MAX_BODIES];    // stage4: quaternion xyzw, physics body frame -> world
-    float4 gBodyXform[MAX_BODIES];   // stage4: x=tipRadius/buttRadius, y=hearth flag, z,w reserved
-    // [stage7-gameplay] per-log combustion state from the stage7-core session
+    float4 gBodyQuat[MAX_BODIES];    // 3D: quaternion xyzw, physics body frame -> world
+    float4 gBodyXform[MAX_BODIES];   // 3D: x=tipRadius/buttRadius, y=hearth flag, z,w reserved
+    // [gameplay] per-log combustion state from the burn session
     // (FinalFrameCB::bodyFuel / bodyFuelInfo, inserted before the flame arrays).
     //   gBodyFuel[i]     = (burn 0..1, age s, fireStrength 0..1, emberHeat 0..1)
     //       burn is the CORE per-log progress (per-log burnClock), never burnTime/600.
@@ -95,7 +95,7 @@ cbuffer FrameCB : register(b0) {
     float4 gBodyFuelInfo[MAX_BODIES];
     float4 gFlamePos[MAX_FLAMES];    // xyz = base (world metres), w = half width
     float4 gFlameData[MAX_FLAMES];   // x = height, y = seed, z = intensity, w = age 0..1
-    // [stage9-char] per-contact heat from the Jolt contact cache (FinalFrameCB::
+    // [char] per-contact heat from the Jolt contact cache (FinalFrameCB::
     // bodyContactHeat, float4 #300..347 -- layout-pinned after the 64-slot flame
     // arrays that precede it in this cbuffer).  x = hot 0..1, y = kind
     // (0 burning wood-wood, 1 ember bed / floor / ash partner, 2 cold), z = raw
@@ -103,7 +103,7 @@ cbuffer FrameCB : register(b0) {
     float4 gBodyContactHeat[MAX_BODIES * CONTACTS_PER_BODY];
 };
 
-// Auxiliary constants of the stage3-flame passes (renderer-owned, b1).
+// Auxiliary constants of the legacy flame passes (renderer-owned, b1).
 cbuffer FlameCB : register(b1) {
     float4 gFireBoxMin;   // xyz = world-space min of the fuel volume
     float4 gFireBoxMax;   // xyz = world-space max of the fuel volume
@@ -115,14 +115,14 @@ cbuffer FlameCB : register(b1) {
     float4 gLightCol[8];  // rgb = particle-aggregated warm flux (already flickered), w = 0
     float4 gFireC;        // round 3: x = base density floor, y = base temperature, z = distance to particle cloud (m), w = reserved
     // [legacy-fire] final-v13 fire bridge (see legacy_fire.hlsl):
-    float4 gLegacyMap0;   // xyz = offset in legacy world units, w = legacy units per Stage III metre
+    float4 gLegacyMap0;   // xyz = offset in legacy world units, w = legacy units per LEGACY metre
     float4 gLegacyMap1;   // x = fireSample gain, y = extinction scale, z = fixed composite trim, w = mode (0 current FirePS, 1 legacy deepFolds, 2 legacy non-deepFolds)
-    // [stage4-contactfire] contact-rooted flame tongues (see contact_fire.hlsl):
+    // [contact fire] contact-rooted flame tongues (see contact_fire.hlsl):
     float4 gRootPos[36];    // xyz = contact root (world m), w = half-width W (m)
-float4 gRootData[36];   // x = height H (m), y = phase, z = intensity 0..1, w = 1/max(H,0.01) [stage6-perf; GPU copy only]
+float4 gRootData[36];   // x = height H (m), y = phase, z = intensity 0..1, w = 1/max(H,0.01) [perf; GPU copy only]
     float4 gRootShape[36];  // x = leanX, y = leanZ, z = speed, w = sway amplitude
     float4 gRootParams;     // x = active root count, yzw reserved
-    // [stage6-fire] procedural smoke plume (see contact_fire.hlsl gSmoke):
+    // [fire] procedural smoke plume (see contact_fire.hlsl gSmoke):
     float4 gSmoke;          // x = plume base Y (top of flame support), y = plume top Y, z = smoke extinction scale (0 = off), w = 1 when the contact shader writes smoke coverage in alpha
 };
 #include "legacy_fire.hlsl"
@@ -140,14 +140,14 @@ Texture2D<float4> gPost1  : register(t8);   // composite: fire HDR
 Texture2D<float4> gPost2  : register(t9);   // composite: tight bloom
 Texture2D<float4> gPost3  : register(t10);  // composite: wide bloom
 Texture2D<float>  gSceneDepth : register(t11); // scene depth (R32_FLOAT), read by FirePS
-// [stage5-splitwood] VS-only per-draw body slot (one tiny immutable CB per body).
+// [splitwood] VS-only per-draw body slot (one tiny immutable CB per body).
 cbuffer DrawCB : register(b2) {
     uint gDrawBody;
 };
 SamplerState gSamp : register(s0);
 SamplerState gSampClamp : register(s1);
 
-// [stage6-light] Contact-rooted fire bounce lights (b3).  Filled each frame by
+// [lighting] Contact-rooted fire bounce lights (b3).  Filled each frame by
 // FinalRenderer::renderInternal from the live Jolt contact roots (point clusters
 // on the tongue curve) and the hot top surfaces of burning logs (short lines).
 #define FB_MAX_LIGHTS 16
@@ -178,7 +178,7 @@ float3 rotateY(float3 v, float a) {
 }
 
 // -----------------------------------------------------------------------------
-// stage4: 3D rigid-body transforms.
+// 3D: 3D rigid-body transforms.
 //   rotation by unit quaternion q=(x,y,z,w), body frame -> world frame:
 //     v' = v + 2*w*cross(q.xyz,v) + 2*cross(q.xyz, cross(q.xyz,v))
 //   The render mesh long axis is +X (raw -0.22..+0.242, centre +0.011, mean
@@ -189,7 +189,7 @@ float3 rotateY(float3 v, float a) {
 #define MESH_HALF_LEN 0.231
 #define MESH_SCALE_R  0.080
 
-// [stage5-splitwood] nominal asset dimensions from splitwood_manifest.json.
+// [splitwood] nominal asset dimensions from splitwood_manifest.json.
 // Variant ids: 0 quarter oak, 1 quarter ash, 2 half birch, 3 kindling birch.
 float splitMeshLength(uint m) {
     if (m == 0u) return 0.40;
@@ -238,7 +238,7 @@ struct VSIn {
     float2 uv  : TEXCOORD0;
     float3 tan : TANGENT;
     float3 bit : BINORMAL;
-    // [stage7-visual] split-mesh axial chunk id baked into the chunked vertex
+    // [visual] split-mesh axial chunk id baked into the chunked vertex
     // buffer by FinalRenderer::init (one duplicated vertex per chunk it belongs to).
     uint chunk : TEXCOORD1;
 };
@@ -252,13 +252,13 @@ struct VSOut {
     float3 bl  : TEXCOORD4;    // nominal log-local bitangent
     float2 uv  : TEXCOORD5;
     nointerpolation uint bid : TEXCOORD6;
-    nointerpolation uint chunk : TEXCOORD7;      // [stage7-visual] 0..V7_CHUNKS-1
+    nointerpolation uint chunk : TEXCOORD7;      // [visual] 0..V7_CHUNKS-1
 };
 
 // =============================================================================
-// [stage8-burnfix] Burn deformation shared with the Jolt collider.
+// [burn geometry] Burn deformation shared with the Jolt collider.
 //
-// gBodyDims[bid].x/.y are the EFFECTIVE radius / length that stage4::World
+// gBodyDims[bid].x/.y are the EFFECTIVE radius / length that 3D::World
 // built the current convex hull with:
 //     World::burnDeformFor(t) -> LogPose::axialScale,radialScale
 //     -> GameSession::BuildRenderState -> bodyDims.x = buttRadius*radialScale,
@@ -270,7 +270,7 @@ struct VSOut {
 // with kx = bodyDims.y / splitMeshLength(m), kr = bodyDims.x / splitMeshR0(m).
 // There is no hidden drop and no independent visual shrink.
 //
-// The earlier [stage7-visual] presentation-only morph (shrink .12...72, detach
+// The earlier [visual] presentation-only morph (shrink .12...72, detach
 // 12 chunks to a ground heap at .25...67) was removed: it had no collider, so
 // thrown logs rested on invisible full-size hulls.  Now the mesh and the Jolt
 // hull shrink together about the same body-local origin; the body pose is the
@@ -296,7 +296,7 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     uint bid = gDrawBody;
     float4 pose = gBodyPose[bid];
     // Effective dimensions of the live Jolt hull.  Unburned logs have scale
-    // 1.0, so the cold path is byte-identical to Stage V/VII.
+    // 1.0, so the cold path is byte-identical to earlier revisions.
     float kx, kr;
     splitMeshScale(bid, kx, kr);
     float3 sp = float3(v.pos.x * kx, v.pos.y * kr, v.pos.z * kr);
@@ -318,7 +318,7 @@ float3 flSrgbToLinear(float3 c) {
     return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
 }
 
-// GGX specular + Lambert diffuse, same constants as the standalone stage3-render prototype.
+// GGX specular + Lambert diffuse, same constants as the standalone legacy-render prototype.
 float3 flShadeLight(float3 N, float3 V, float3 L, float3 lc, float inten, float3 alb, float rough) {
     float3 Hh = normalize(L + V);
     float ndl = saturate(dot(N, L));
@@ -339,7 +339,7 @@ float3 flShadeLight(float3 N, float3 V, float3 L, float3 lc, float inten, float3
 }
 
 // =============================================================================
-// [stage6-light] RTX-like fire bounce: GGX specular + warm diffuse from the
+// [lighting] RTX-like fire bounce: GGX specular + warm diffuse from the
 // contact-rooted lights, a tighter wet-soot / char-glaze lobe, a soft warm
 // hemisphere bounce that reaches vaults and undersides, and a back-lit ember rim.
 // Bounded raster approximation (no ray tracing): every term is a closed-form
@@ -417,7 +417,7 @@ void fbBounceShade(float3 N, float3 V, float3 P, float3 alb, float rough, float 
 }
 
 // -----------------------------------------------------------------------------
-// stage4: right-hand firewood rack boards (RackVS / RackPS).
+// 3D: right-hand firewood rack boards (RackVS / RackPS).
 // Plain world-space boxes at the exact Jolt static colliders 1010..1014:
 // POSITION + NORMAL + TEXCOORD0 + COLOR(tint).  Lit by the same neutral
 // key/fill rig as the logs plus the live fire lights, into the linear HDR
@@ -428,7 +428,7 @@ struct RackVSIn {
     float3 nrm : NORMAL;
     float2 uv  : TEXCOORD0;
     float4 tint : COLOR0;
-    float4 attr : TEXCOORD1;     // [stage9-facade] x=edge wear, y=grain mode, z=board random, w=AO
+    float4 attr : TEXCOORD1;     // [facade] x=edge wear, y=grain mode, z=board random, w=AO
 };
 struct RackVSOut {
     float4 pos : SV_Position;
@@ -449,7 +449,7 @@ RackVSOut RackVS(RackVSIn v) {
     return o;
 }
 // -----------------------------------------------------------------------------
-// [stage9-facade] Joinery-aware timber shader for the firewood rack.
+// [facade] Joinery-aware timber shader for the firewood rack.
 // Each board is a chamfered solid (see buildRackVertices in final_renderer.cpp):
 //   attr.x = 1 on chamfer strips / corner triangles (worn arrises, lighter, glossier)
 //   attr.y = grain mode 0..3 (long X, long Y, end grain, long Z)
@@ -549,7 +549,7 @@ float4 RackPS(RackVSOut i) : SV_Target {
         fireDiff += gLightCol[f].rgb * ((wrap * wrap + spec) / (d2 + 0.045));
     }
     col += alb * fireDiff * 0.0230 * ao;
-    // [stage6-light] live contact-rooted bounce lights warm the bevels when burning
+    // [lighting] live contact-rooted bounce lights warm the bevels when burning
     {
         float3 fbd, fbs, fbb, fbr;
         fbBounceShade(Nw, V, P, alb, min(rough + 0.05, 0.995), ao, sheen * 0.5, FB_MAX_LIGHTS, fbd, fbs, fbb, fbr);
@@ -564,10 +564,10 @@ float4 PSMain(VSOut i) : SV_Target {
     float4 dims = gBodyDims[bid];
     float4 therm = gBodyThermal[bid];
     float4 xf = gBodyXform[bid];
-    // [stage7-gameplay] CORE per-log combustion channels: fuel.x = per-log burn,
+    // [gameplay] CORE per-log combustion channels: fuel.x = per-log burn,
     // fuel.z = fireStrength (== therm.z), fuel.w = residual ember heat of a
     // CONSUMED log; fuelFlags bit1 = terminal ash.  Ember emission follows heat:
-    // active logs keep the stage6 contact-heat/glow coupling, while consumed logs
+    // active logs keep the earlier contact-heat/glow coupling, while consumed logs
     // cool with fuel.w instead of glowing from burn == 1 alone.
     float4 fuel = gBodyFuel[bid];
     uint fuelFlags = (uint)max(round(gBodyFuelInfo[bid].w), 0.0);
@@ -580,11 +580,11 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 Bt = i.bl - N * dot(i.bl, N);
     float3 B = normalize(Bt - T * dot(Bt, T));
     float3 albedo = flSrgbToLinear(gAlbedo.Sample(gSamp, i.uv).rgb);
-    // [stage4-polish] duller, slightly warm-brown cut ends (kind 1 = end-grain material
+    // [polish] duller, slightly warm-brown cut ends (kind 1 = end-grain material
     // group): the fresh cream discs no longer glow like clean coins against the dark
     // stained rack.  Burned ends still go through the same char/ash path below.
     if ((int)(gMisc.z + 0.5) == 1) albedo *= float3(0.800, 0.755, 0.685);
-    // [stage9-facade] Rack-stored split logs are seasoned firewood, not freshly planed
+    // [facade] Rack-stored split logs are seasoned firewood, not freshly planed
     // pale boards: pull the cream barewood toward aged grey-brown timber (only for
     // unignited rack spares, so hearth logs / burning logs / ash keep their response).
     if (gBodyXform[bid].y < 0.5 && ((fuelFlags & 3u) == 0u)) {
@@ -607,7 +607,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float2 uvAsh = float2(i.lp.x * 2.4 + 0.21, th / (2.0 * FLB_PI) * 1.1 + 0.31);
     float3 ashT = flSrgbToLinear(gAsh.Sample(gSamp, uvAsh).rgb);
     float ashL = dot(ashT, float3(0.2126, 0.7152, 0.0722));
-    // stage3-char: compress the palette contrast and pull the tint toward neutral /
+    // char: compress the palette contrast and pull the tint toward neutral /
     // slightly cool so late-burn ash reads grey-white under the warm fire light.
     // round2: compress further (0.34 luminance / 0.24 chroma / 0.06 mottle) -- the
     // "sandstone" fine grain was coming from the busy 2K palette, not from the plates.
@@ -616,7 +616,7 @@ float4 PSMain(VSOut i) : SV_Target {
     ashCol *= float3(0.93, 0.95, 0.99);
     ashCol *= 0.97 + 0.06 * (flbFbm3(i.lp * float3(120.0, 132.0, 120.0) + 6.1, seed + 43u, 4) - 0.5);
 
-    // --- distributed contact heat field (stage3-char) -------------------------------
+    // --- distributed contact heat field (char) -------------------------------
     // gBodyContact[bid*3+k] holds the contact point projected onto the camera-facing
     // side of the nominal cylinder (log-local metres) plus the contact weight.
     // Instead of an isotropic 3D Gaussian "blob", the heat kernel now lives on the
@@ -624,7 +624,7 @@ float4 PSMain(VSOut i) : SV_Target {
     // around the circumference from the contact's angle (sigma ~52 mm arc).  This
     // produces elongated, connected scorch bands rooted at the real physics
     // contacts rather than isolated circular patches.
-    // [stage5-splitwood] Heat contacts are real split-mesh-local points (built
+    // [splitwood] Heat contacts are real split-mesh-local points (built
     // by GameSession::BuildContacts).  Evaluate an anisotropic 3D kernel in
     // physical metres: 78 mm along the grain, 52 mm across the wedge surface.
     float skx, skr;
@@ -638,9 +638,9 @@ float4 PSMain(VSOut i) : SV_Target {
             float dTrans = length(i.lp.yz - cc.yz) * skr;
             float kAx = dxs / 0.078;
             float kArc = dTrans / 0.052;
-            // [stage9-char] only a HOT contact heats the wood: a cold wall / rack
+            // [char] only a HOT contact heats the wood: a cold wall / rack
             // touch or a faded partner no longer bakes a scorch halo.  At the
-            // established-fire hot == 1 this is exactly the stage8 kernel.
+            // established-fire hot == 1 this is exactly the burn-geometry kernel.
             heatMask += cc.w * (0.25 + 0.75 * saturate(chk.x)) * exp(-0.5 * (kAx * kAx + kArc * kArc));
         }
     }
@@ -650,7 +650,7 @@ float4 PSMain(VSOut i) : SV_Target {
     heatMask *= saturate(0.60 + 0.80 * wisp + 0.45 * (wisp2 - 0.5));
     float contact = saturate(dims.w + heatMask);
 
-    // --- [stage9-char] hot-contact exposure for the char-spread front ----------------
+    // --- [char] hot-contact exposure for the char-spread front ----------------
     // Replaces the old uniform "veil" (which charred every pixel of every log by
     // bt ~60 s).  The exposure is built ONLY from the real Jolt contact patches
     // (gBodyContact) weighted by their live thermal hotness (gBodyContactHeat),
@@ -677,7 +677,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float chWisp2 = flbFbm3(i.lp * float3(31.0, 120.0, 120.0) + 7.1, seed + 241u, 2);
     charHeat *= saturate(0.62 + 0.72 * chWisp + 0.42 * (chWisp2 - 0.5));
 
-    // --- world-space "underside" of this pixel (stage3-char) -------------------------
+    // --- world-space "underside" of this pixel (char) -------------------------
     // hN: height relative to the body centre in units of its radius (-1 bottom .. +1 top);
     // downW: world-down-facing normal factor.  Passed to the burn variant so the
     // heat-affected gradient is tied to gravity/contacts, not to the nominal frame.
@@ -700,7 +700,7 @@ float4 PSMain(VSOut i) : SV_Target {
     bi.under = underW;
     bi.downN = downW;
     bi.species = therm.w;      // host now packs the species index here (was: burn)
-    bi.charHeat = saturate(charHeat);   // [stage9-char] hot-contact exposure 0..1
+    bi.charHeat = saturate(charHeat);   // [char] hot-contact exposure 0..1
     FLBParams bp;
     bp.progress = saturate(dims.z);
     bp.time = gParams.x;
@@ -710,7 +710,7 @@ float4 PSMain(VSOut i) : SV_Target {
     bp.relief = gRes.w;
     FLBResult br = flbEvaluate(bi, bp);
 
-    // ---- [stage8-burnfix] charcoal / ember finish for the collapsing log ----------
+    // ---- [burn geometry] charcoal / ember finish for the collapsing log ----------
     // The material cross-fades from the pyrolysis finish to dark cinder skin as
     // the SAME shrinking mesh collapses (no detached pieces any more): coarse
     // cinder skin, sparse fly-ash dust, glassy roughness and procedural ember
@@ -746,7 +746,7 @@ float4 PSMain(VSOut i) : SV_Target {
         float eGlow = saturate((0.050 * hot + 1.45 * vein * hot + 0.17 * emberCore) * breath * pieceHot * 1.30);
         float3 eCol = lerp(float3(0.50, 0.035, 0.004), float3(1.0, 0.20, 0.018), smoothstep(0.03, 0.42, eGlow));
         eCol = lerp(eCol, float3(1.0, 0.47, 0.10), smoothstep(0.42, 0.90, eGlow));
-        // [stage7-gameplay] ember glow uses HEAT: detached live pieces follow the
+        // [gameplay] ember glow uses HEAT: detached live pieces follow the
         // contact heat (therm.x), consumed coals follow the residual emberHeat
         // (fuel.w) which decays after the last log is gone -> cold coals go dark.
         float coalHeat = fuelAsh ? saturate(fuel.w) : saturate(therm.x);
@@ -778,7 +778,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 hemi = lerp(gndAmb, skyAmb, saturate(0.5 + 0.5 * Nw.y));
     float3 col = a * (hemi + gndAmb * 0.30) * ao * ambK;
 
-    // cheap pile occlusion (stage4): 3D distance from this pixel to every other
+    // cheap pile occlusion (3D): 3D distance from this pixel to every other
     // placed log's simulated axis segment (a true 3D capsule test, not a 2D
     // projection).  Held logs are excluded: they are outside the solver.
     float occ = 1.0;
@@ -804,7 +804,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 fill = flShadeLight(Nw, V, fillDir, float3(0.50, 0.62, 0.90), 0.26 * fillK, a, rr);
     float3 rim = flShadeLight(Nw, V, rimDir, float3(1.0, 0.55, 0.28), 0.85 * lerp(1.0, 0.45, firePresence), a, rr);
 
-    // --- [stage6-light] contact-rooted fire bounce lights (b3) ---------------------
+    // --- [lighting] contact-rooted fire bounce lights (b3) ---------------------
     // 12 point clusters on the flame roots + 4 short-line lights on burning log tops.
     // Inverse-square, flickering, with GGX highlights (dry + wet-soot/char-glaze lobe),
     // a warm downward bounce that reaches undersides, and a back-lit ember rim.
@@ -871,7 +871,7 @@ float bgFireGlowFloor(float3 p, float bgFire) {
     return bgFire * (0.06 + 0.94 / (1.0 + dot(d, d) * 10.0));
 }
 
-// Soft floor shadow (stage4): project each 3D log axis segment along the
+// Soft floor shadow (3D): project each 3D log axis segment along the
 // key-light direction onto the floor plane and take a smooth max of the
 // capsule footprints (approximation, not a shadow map; only the analytic BgPS
 // floor uses it - the live frame draws EnvPS).
@@ -1115,7 +1115,7 @@ FireOut FirePS(BgOut i) {
 
 // -----------------------------------------------------------------------------
 // [legacy-fire] final-v13 fire overlay (selected by LF_MODE>0; default 1).
-// Same fullscreen triangle, same Stage III camera/depth inputs as FirePS, but
+// Same fullscreen triangle, same LEGACY camera/depth inputs as FirePS, but
 // the fire body is the old procedural 12-tongue volume evaluated in legacy
 // world space through gLegacyMap0/1 (see legacy_fire.hlsl).
 // -----------------------------------------------------------------------------
@@ -1134,7 +1134,7 @@ FireOut LegacyFirePS(BgOut i) {
         float4 sw = mul(float4(ndc, sd, 1.0), gInvViewProj);
         tScene = length(sw.xyz / sw.w - ro);
     }
-    // Static per-ray jitter, the legacy integrateFire formula on the Stage III ray.
+    // Static per-ray jitter, the legacy integrateFire formula on the LEGACY ray.
     float jitter = frac(sin(dot(rd.xy * 541.37 + rd.z * 1151.3, float2(12.9898, 78.233))) * 43758.5453);
     int steps = clamp((int)gFireA.z, 8, 160);
     o.col = lfLegacyFireLayer(ro, rd, tScene, gFireA.x, steps, jitter);
@@ -1142,7 +1142,7 @@ FireOut LegacyFirePS(BgOut i) {
 }
 
 // -----------------------------------------------------------------------------
-// [stage4-contactfire] Contact-rooted fire (CF_MODE=1, default in this
+// [contact fire] Contact-rooted fire (CF_MODE=1, default in this
 // prototype): same fullscreen triangle, camera rays and depth clamp as
 // FirePS/LegacyFirePS, but the flame tongues are evaluated from the real Jolt
 // contact roots in gRootPos/gRootData/gRootShape (see contact_fire.hlsl).
@@ -1208,7 +1208,7 @@ float4 CompositePS(BgOut i) : SV_Target {
     float3 fire = fireRGBA.rgb;
     float3 bT = gPost2.SampleLevel(gSampClamp, uv, 0).rgb;
     float3 bW = gPost3.SampleLevel(gSampClamp, uv, 0).rgb;
-    // [stage6-fire] Smoke veil.  The contact-fire shader writes the smoke coverage
+    // [fire] Smoke veil.  The contact-fire shader writes the smoke coverage
     // in the alpha channel of the fire target (rgb already contains the fire plus
     // the fire-lit smoke in-scatter).  The backdrop behind the plume is therefore
     // attenuated by the same optical depth; other fire paths keep the legacy
@@ -1236,7 +1236,7 @@ float4 CompositePS(BgOut i) : SV_Target {
     // thin moments (seed 11 gaps, dense-phase dips) get more lift, the dense moments
     // a deeper cut, so the on-screen amount of fire pumps less from frame to frame.
     float trim = clamp(pow(0.0186 / (avgE + 1e-4), 1.15), 0.62, 2.10);
-    // [legacy-fire] the adaptive Stage III trim was tuned for the Stage III fuel
+    // [legacy-fire] the adaptive LEGACY trim was tuned for the LEGACY fuel
     // body; in legacy mode use the fixed trim from gLegacyMap1.z so the old fire
     // keeps its authored energy without frame-to-frame pumping.
     if (gLegacyMap1.w > 0.5) trim = gLegacyMap1.z;
@@ -1266,8 +1266,8 @@ float4 CompositePS(BgOut i) : SV_Target {
     return float4(c, 1.0);
 }
 
-// ==== [stage3-env-final] fireplace environment background ====================
-// EnvPS (env_render.hlsl, copied verbatim from experiments/stage3-env/shaders)
+// ==== [environment] fireplace environment background ====================
+// EnvPS (env_render.hlsl, carried over from the legacy environment renderer)
 // replaces the analytic BgPS as the pass-1 backdrop.  It returns LINEAR HDR
 // radiance into hdrScene (hdrSceneRtv_); CompositePS applies exposure, the
 // ACES-like tone map, gamma and vignette once for scene + fire + bloom.

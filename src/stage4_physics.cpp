@@ -13,6 +13,8 @@
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
@@ -33,7 +35,7 @@ JPH_SUPPRESS_WARNINGS
 #include <unordered_map>
 #include <utility>
 
-namespace firelight::stage4 {
+namespace firelight::world {
 namespace {
 
 using namespace JPH;
@@ -43,12 +45,12 @@ constexpr float kHalfPi = kPi * 0.5f;
 constexpr int kMaxBodies = 128;
 constexpr int kMaxBodyPairs = 1024;
 constexpr int kMaxContactConstraints = 1024;
-// [stage8-jitterfix] Staged/hysteretic burn deformation policy lives in
+// [jitter audit] Staged/hysteretic burn deformation policy lives in
 // stage4_physics.h (kBurnStageCount, kBurnMaxPendingStages) and World::setLogBurn.
 // kShapeNeverBuilt only marks "no shape replaced yet" in the per-log record.
 constexpr std::uint64_t kShapeNeverBuilt = std::numeric_limits<std::uint64_t>::max();
 
-// [stage9-collapse] Ember/char material at the final stage (applied stage 20).
+// [collapse] Ember/char material at the final stage (applied stage 20).
 // Values chosen for charred wood -> porous coal: friction ~0.95 (rough char on
 // char / stone), internal damping that kills a clod's residual roll in a few
 // tenths of a second, and a speed ceiling that keeps a squeezed crumb from
@@ -59,16 +61,16 @@ constexpr float kEmberLinearDamping = 1.50f;
 constexpr float kEmberAngularDamping = 4.00f;
 constexpr float kEmberMaxLinearSpeed = 1.2f;
 constexpr float kEmberMaxAngularSpeed = 6.0f;
-// [stage9-collapse] First applied stage whose at-rest, hearth-anchored clods
+// [collapse] First applied stage whose at-rest, hearth-anchored clods
 // are fused into the ash bed.  Stage 18 is reached at ~485 s of the 600 s burn
 // (visually: thin glowing ember/coal clods).  The clod is unfused again for the
 // duration of each later staged hull rebuild so it can follow the shrinking
 // hull down under gravity, then re-fuses as soon as it is asleep and anchored.
 constexpr int kEmberFuseMinStage = 18;
-// [stage9-collapse] First applied stage at which the burning material starts to
+// [collapse] First applied stage at which the burning material starts to
 // depart from the fresh-wood values (stage 10 = halfway through the 600 s burn,
 // ~217 s).  Stages 0..10 return the stage-8 material bit-exactly, so the whole
-// pile physics before the onset is unchanged from stage8-jitterfix.
+// pile physics before the onset is unchanged from jitter audit.
 constexpr int kEmberMaterialOnsetStage = 10;
 
 // Jolt default restitution combine is max(e1, e2); with a stage-dependent
@@ -97,7 +99,7 @@ BurnMaterial burnMaterialPolicy(const WorldConfig &cfg, int stage)
     BurnMaterial m;
     // The first half of the burn (wood logs, stages 0..kEmberMaterialOnsetStage)
     // keeps the stage-8 material values BIT-EXACTLY: early staged collapses are
-    // then identical to stage8-jitterfix (its jitter telemetry is reproduced
+    // then identical to jitter audit (its jitter telemetry is reproduced
     // up to the onset).  The char -> ember material transition runs over the
     // second half, t = 0 at the onset stage, t = 1 at the final coal lump.
     const float t = static_cast<float>(s - kEmberMaterialOnsetStage) /
@@ -228,7 +230,7 @@ std::uint64_t splitmix64(std::uint64_t x)
 
 float clampFloat(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 
-// Stage V splitwood selection.  Fixed, body-id-only deterministic weighted hash
+// earlier splitwood selection.  Fixed, body-id-only deterministic weighted hash
 // (weights from splitwood_manifest.json: 0.30 / 0.28 / 0.22 / 0.20).  The fixed
 // salt is deliberately independent of gameplay seed: a log's visual/collision
 // variant is a stable property of its id for the lifetime of a world.
@@ -586,7 +588,7 @@ struct LogRecord {
     Vec3 aimPos;
     Quat aimQuat;
     float jitterYaw = 0.0f;
-    // [stage8-burnfix / stage8-jitterfix] burn deformation of this body
+    // [burn geometry / jitter audit] burn deformation of this body
     float burnRequested = 0.0f;   // latest requested consumed progress 0..1
     int burnStage = 0;            // stage currently applied to hull AND renderer (0..kBurnStageCount)
     float burnApplied = 0.0f;     // progress the current hull/visual scale matches (burnStageProgress(burnStage))
@@ -594,7 +596,7 @@ struct LogRecord {
     float radialScale = 1.0f;     // applied body-local X/Z scale (visual + collider)
     std::uint64_t lastShapeStep = kShapeNeverBuilt;
     std::uint64_t shapeRevision = 0;
-    // [stage9-collapse] fused ember state + last observed real Jolt contacts
+    // [collapse] fused ember state + last observed real Jolt contacts
     bool fused = false;                  // stage-20 lump switched to EMotionType::Static (terminal)
     std::uint64_t fusedStep = kShapeNeverBuilt;
     std::uint32_t lastContactLogMask = 0; // bit (otherId-1): last observed contact with another log
@@ -662,9 +664,9 @@ struct World::Impl {
     StepStats lastStats;
     std::uint64_t stepIndexValue = 0;
     std::uint64_t pickupSerialValue = 0;
-    std::uint64_t shapeRebuildCount = 0;   // [stage8-burnfix] total hull rebuilds
-    std::uint64_t fusedCount = 0;          // [stage9-collapse] consumed lumps fused into the ash bed
-    std::uint32_t activeBeforeUpdate = 0;  // [stage9-collapse] bit mask: logs active when the last Update started
+    std::uint64_t shapeRebuildCount = 0;   // [burn geometry] total hull rebuilds
+    std::uint64_t fusedCount = 0;          // [collapse] consumed lumps fused into the ash bed
+    std::uint32_t activeBeforeUpdate = 0;  // [collapse] bit mask: logs active when the last Update started
     std::string error;
     bool initOk = false;
     bool initialized = false;
@@ -781,7 +783,7 @@ struct World::Impl {
                      { cx + rw, sy + cfg.rackBackHeight, z0 });
         addStaticBox(1014, "rack_front_lip", { cx - rw, sy, z1 },
                      { cx + rw, sy + cfg.rackLipHeight, z1 + bt });
-        // [stage5-splitwood] Two internal slats make the three rack rows real,
+        // [splitwood] Two internal slats make the three rack rows real,
         // separate supports.  Their top surfaces meet the initial bottom of each
         // upper row (row pitch + same tiny clearance used for row placement).
         const float t1Top = sy + cfg.rackRowPitch + 0.0005f;
@@ -836,7 +838,7 @@ struct World::Impl {
         // board, where their wider butt radii (~61 mm) touch neighbouring
         // logs; the side boards hold the five-log bottom row with ~6 mm play.
         const float pitch = 0.1220f;
-        // [stage4-polish] Natural woodpile: the twelve spares no longer share one
+        // [polish] Natural woodpile: the twelve spares no longer share one
         // perfect plane of butt ends.  A fixed per-log hash gives each log a small
         // yaw about world +Y, a roll about its own long axis, a lateral slip and a
         // forward stagger along +Z (its butt stays against the back board region).
@@ -863,7 +865,7 @@ struct World::Impl {
             // and top rows can lean into their grooves more freely.
             const float yawAmp = (r.row == 0) ? 3.2f : 4.4f;
             const float rYaw = (n01() * 2.0f - 1.0f) * yawAmp * deg;          // +-3.2/4.4 deg about world +Y
-            // [stage5-splitwood] Start each wedge on a broad cleaved face (or the
+            // [splitwood] Start each wedge on a broad cleaved face (or the
             // D-shaped half log on its sawn split face, dome up).  Angles come from
             // the manifest arc geometry; this avoids the long unstable roll-out of
             // a rounded piece placed apex-up.
@@ -891,7 +893,7 @@ struct World::Impl {
                 if (yy < hullMinY) hullMinY = yy;
             }
             const float y = cfg.rackShelfY - hullMinY + 0.0005f + float(r.row) * cfg.rackRowPitch;
-            // [stage5-splitwood] The split mesh already points its long +X axis at
+            // [splitwood] The split mesh already points its long +X axis at
             // the viewer, with the apex ridge +Y up.  Desired mesh->world is
             //   Ry(yaw) * Rz(roll about the world-Z long axis) * Ry(-90deg).
             // Jolt/VSMain use the body frame = Rz(+90deg) * mesh frame, hence
@@ -912,7 +914,7 @@ struct World::Impl {
         h2.buttRadius = 0.059f; h2.tipRadius = 0.053f; h2.halfLength = 0.201f;
         const float yBottom = cfg.hearthFloorY + 0.064f;
         const float yTop = cfg.hearthFloorY + 0.065f + 0.100f;
-        // [stage5-splitwood] long axis world X, apex up.  A roll about world X
+        // [splitwood] long axis world X, apex up.  A roll about world X
         // (the piece's long axis) keeps the split silhouette upright.
         const Quat hearthBottom0 = multiplyExternal(rotX(0.0f), rotZ(-kHalfPi));
         const Quat hearthBottom1 = multiplyExternal(rotX(0.0f), rotZ(-kHalfPi));
@@ -934,13 +936,13 @@ struct World::Impl {
             if (!validateLogSpec(def.spec, cfg.convexRadius, error))
                 return false;
 
-            // [stage5-splitwood] Build each dynamic body's own convex hull from the
+            // [splitwood] Build each dynamic body's own convex hull from the
             // real split mesh's welded extreme vertices (generated from the OBJ).
             // Axial scale kx and radial scale kr are the manifest fit rule; the
             // mesh->body map is identical to VSMain: (x,y,z) -> (-y,x,z).  No
             // capsule, cylinder or round tapered envelope is used for the logs.
             const int meshVariant = pickSplitVariant(nextId);
-            // [stage8-burnfix] Same builder the incremental burn rebuild uses,
+            // [burn geometry] Same builder the incremental burn rebuild uses,
             // with axial/radial scale 1.0 for the pristine log.
             ShapeSettings::ShapeResult shapeResult =
                 buildLogHullShape(meshVariant, def.spec, 1.0f, 1.0f, cfg.convexRadius);
@@ -1037,7 +1039,7 @@ struct World::Impl {
         settings.mConstraintWarmStart = true;
         physics.SetPhysicsSettings(settings);
         physics.SetContactListener(&contactCollector);
-        // [stage9-collapse] Restitution combines as MIN(e1, e2) instead of Jolt's
+        // [collapse] Restitution combines as MIN(e1, e2) instead of Jolt's
         // default MAX: the more charred body decides how elastic a contact is,
         // so fresh wood / the stone hearth can no longer re-introduce 0.02 into
         // a log-on-coal contact.  Fresh-fresh contacts keep 0.02 unchanged.
@@ -1066,8 +1068,8 @@ struct World::Impl {
         return it == logs.end() ? nullptr : &it->second;
     }
 
-    // [stage8-burnfix] Replace one log's Jolt hull with the burn-scaled hull.
-    // [stage8-jitterfix] `stage` is a discrete collapse stage 0..kBurnStageCount.
+    // [burn geometry] Replace one log's Jolt hull with the burn-scaled hull.
+    // [jitter audit] `stage` is a discrete collapse stage 0..kBurnStageCount.
     // Pose (shape origin + orientation) and velocities are untouched: the body's
     // own pose is exactly what the renderer draws, and gravity is left to settle
     // the body as the hull contracts under it.  Mass and inertia are recalculated
@@ -1095,7 +1097,7 @@ struct World::Impl {
             setError(std::string("burn hull produced invalid mass for ") + rec.label);
             return false;
         }
-        // [stage9-collapse] A fused clod is temporarily released to Dynamic for
+        // [collapse] A fused clod is temporarily released to Dynamic for
         // its next staged collapse: gravity must be able to re-seat it on the
         // smaller hull (it re-fuses below once asleep + anchored again).  A
         // fused clod is never moved by code; only its motion type changes.
@@ -1126,7 +1128,7 @@ struct World::Impl {
             MassProperties props = shape->GetMassProperties();
             props.ScaleToMass(mass);
             mp->SetMassProperties(mp->GetAllowedDOFs(), props);
-            // [stage9-collapse] Burn-dependent contact material, written inside
+            // [collapse] Burn-dependent contact material, written inside
             // the SAME body lock as the staged hull rebuild (this body was just
             // activated by SetShape, and SetShape invalidated its contact cache,
             // so the very next Update solves with the new values).  Between
@@ -1151,7 +1153,7 @@ struct World::Impl {
         return true;
     }
 
-    // [stage9-collapse] Record, per log, WHICH bodies it really touched while it
+    // [collapse] Record, per log, WHICH bodies it really touched while it
     // was active.  Needed only by the fused-ember anchor test: Jolt stops
     // sending contact callbacks once a pair sleeps, so the last active step's
     // contacts are the evidence that a sleeping lump still has real support.
@@ -1175,7 +1177,7 @@ struct World::Impl {
         }
     }
 
-    // [stage9-collapse] Fuse consumed (stage 20) lumps into the ash bed once
+    // [collapse] Fuse consumed (stage 20) lumps into the ash bed once
     // they are at rest AND anchored to the hearth: they touch static scene
     // geometry directly, or another lump that is already fused.  A consumed
     // lump resting only on a still-burning log stays dynamic, so it cannot
@@ -1334,7 +1336,7 @@ std::uint32_t World::suggestPickLog() const noexcept
         const LogRecord *rec = impl_->findLog(id);
         if (rec == nullptr || !rec->rack || rec->held)
             continue;
-        // [stage6-throw] Only logs still AT THE RACK are spares.  A thrown log
+        // [throw] Only logs still AT THE RACK are spares.  A thrown log
         // keeps its rack-row tag but, once it lies over in the hearth, it can be
         // the front-most / highest-z rack-tagged body; without this test a gentle
         // throw that comes to rest near the front of the firebox would be picked
@@ -1434,7 +1436,7 @@ float World::heldJitterYaw(std::uint32_t logId) const noexcept
 }
 
 // ---------------------------------------------------------------------------
-// [stage8-burnfix / stage8-jitterfix] burn deformation shared by the Jolt hull
+// [burn geometry / jitter audit] burn deformation shared by the Jolt hull
 // and the renderer: continuous reference curve + discrete applied stages
 // ---------------------------------------------------------------------------
 BurnDeform World::burnDeformFor(float consumed) noexcept
@@ -1655,7 +1657,7 @@ bool World::step()
     impl_->error.clear();
     impl_->contactCollector.clear();
     impl_->contacts.clear();
-    // [stage9-collapse] Forget last step's contact evidence for bodies that are
+    // [collapse] Forget last step's contact evidence for bodies that are
     // awake now: only the contacts observed in THIS Update count for them.
     // Sleeping bodies keep the evidence of the last step they were awake in
     // (Jolt stops sending callbacks once a pair is asleep).
@@ -1831,4 +1833,135 @@ bool World::releaseHeld(std::uint32_t logId, Vec3 linearVelocity, Vec3 angularVe
     return true;
 }
 
-} // namespace firelight::stage4
+// ---------------------------------------------------------------------------
+// [gameplay] R-refill + point-select support
+// ---------------------------------------------------------------------------
+// Respawn a spent/rack log as a pristine, dynamic rack spare.  The hull rebuild
+// reuses the SAME stage-0 builder + mass/material rule as createLogs / the burn
+// pipeline, so the revived spare is indistinguishable from a never-touched log
+// (same meshVariant, spec, rack tag, canonical pose), apart from its shape
+// revision counter which keeps increasing.
+bool World::respawnRackLog(std::uint32_t logId)
+{
+    if (!impl_) {
+        return false;
+    }
+    impl_->error.clear();
+    LogRecord *rec = impl_->findLog(logId);
+    if (rec == nullptr) {
+        impl_->setError("respawnRackLog: unknown log id " + std::to_string(logId));
+        return false;
+    }
+    if (!rec->rack || rec->rackRow < 0 || logId < 1u || logId > 12u) {
+        impl_->setError("respawnRackLog: log " + std::to_string(logId) + " is not a rack-origin log");
+        return false;
+    }
+    if (rec->held) {
+        impl_->setError("respawnRackLog: log " + std::to_string(logId) + " is held");
+        return false;
+    }
+    if (!rec->inWorld) {
+        impl_->setError("respawnRackLog: log " + std::to_string(logId) + " is not in the world");
+        return false;
+    }
+
+    // 1. Release every OTHER fused ash lump to Dynamic so that ash supported
+    //    (directly or through a chain) by the recycled body can fall under
+    //    gravity instead of hovering on a frozen support.  fuseAnchoredEmbers()
+    //    fuses each one again once it is asleep and anchored.
+    for (std::uint32_t otherId : impl_->order) {
+        if (otherId == logId) {
+            continue;
+        }
+        LogRecord *other = impl_->findLog(otherId);
+        if (other == nullptr || other->held || !other->inWorld || !other->fused) {
+            continue;
+        }
+        impl_->bodyInterface->SetMotionType(other->body, EMotionType::Dynamic, EActivation::Activate);
+        other->fused = false;
+        if (impl_->fusedCount > 0) {
+            --impl_->fusedCount;
+        }
+        other->lastContactLogMask = 0;
+        other->lastContactStatic = false;
+        other->lastContactObserved = false;
+    }
+    // 2. Wake every other dynamic in-world log (sleeping bodies whose support
+    //    just moved are otherwise not notified by Jolt).  Static bodies (the
+    //    scene, and fused lumps not yet released above) cannot be activated.
+    for (std::uint32_t otherId : impl_->order) {
+        if (otherId == logId) {
+            continue;
+        }
+        LogRecord *other = impl_->findLog(otherId);
+        if (other == nullptr || other->held || !other->inWorld) {
+            continue;
+        }
+        if (impl_->bodyInterface->GetMotionType(other->body) == EMotionType::Dynamic) {
+            impl_->bodyInterface->ActivateBody(other->body);
+        }
+    }
+    // 3. Back to the pristine stage-0 hull.  rebuildLogShape() also un-fuses
+    //    this record if it was a fused lump and writes the stage-0 material.
+    if (!impl_->rebuildLogShape(*rec, 0)) {
+        return false;
+    }
+    // 4. Canonical initial pose (the same DefaultLogDef that created the log),
+    //    at rest, active.
+    const std::vector<DefaultLogDef> defs = impl_->defaultLogDefs();
+    const DefaultLogDef &def = defs[(std::size_t)(logId - 1u)];
+    BodyID bid = rec->body;
+    impl_->bodyInterface->SetLinearVelocity(bid, Vec3J::sZero());
+    impl_->bodyInterface->SetAngularVelocity(bid, Vec3J::sZero());
+    impl_->bodyInterface->SetPositionAndRotation(bid, toRJolt(def.position),
+                                                 QuatJ(def.orientation.x, def.orientation.y, def.orientation.z, def.orientation.w),
+                                                 EActivation::Activate);
+    rec->burnRequested = 0.0f;
+    rec->lastContactLogMask = 0;
+    rec->lastContactStatic = false;
+    rec->lastContactObserved = false;
+    return true;
+}
+
+bool World::raycastLog(std::uint32_t logId, Vec3 rayOrigin, Vec3 rayDirection, float &outDistance) const noexcept
+{
+    if (!impl_) {
+        return false;
+    }
+    const LogRecord *rec = impl_->findLog(logId);
+    if (rec == nullptr) {
+        return false;
+    }
+    if (!finiteVec(rayOrigin) || !finiteVec(rayDirection)) {
+        return false;
+    }
+    const float rayLength = std::sqrt(rayDirection.x * rayDirection.x + rayDirection.y * rayDirection.y +
+                                      rayDirection.z * rayDirection.z);
+    if (!(rayLength > 1.0e-8f)) {
+        return false;
+    }
+    RefConst<Shape> shape = impl_->bodyInterface->GetShape(rec->body);
+    if (shape == nullptr) {
+        return false;
+    }
+    // Shape::CastRay expects the ray relative to the shape's centre of mass.
+    // GetCenterOfMassTransform(body) is body->world with its origin at the COM,
+    // so the inverse maps world rays into exactly that space.
+    const RMat44J toCom = impl_->bodyInterface->GetCenterOfMassTransform(rec->body);
+    const RMat44J inv = toCom.Inversed();
+    const RVec3J lo = inv * RVec3J(rayOrigin.x, rayOrigin.y, rayOrigin.z);
+    const Vec3J ld = inv.Multiply3x3(Vec3J(rayDirection.x, rayDirection.y, rayDirection.z));
+    const RayCast ray(Vec3J((float)lo.GetX(), (float)lo.GetY(), (float)lo.GetZ()), ld);
+    RayCastResult hit;
+    const SubShapeIDCreator creator;
+    if (!shape->CastRay(ray, creator, hit)) {
+        return false;
+    }
+    if (!(hit.mFraction >= 0.0f) || hit.mFraction > 1.0001f) {
+        return false;
+    }
+    outDistance = std::clamp(hit.mFraction, 0.0f, 1.0f) * rayLength;
+    return true;
+}
+
+} // namespace firelight::world

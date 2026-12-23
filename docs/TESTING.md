@@ -8,16 +8,18 @@ about honest PASS/FAIL, independent visual review, and evidence.
 
 ## 1. Quick matrix
 
-| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.1 result |
+| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.2 result |
 |---|---|---|---|---|
 | Clean build | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean` | No (compile only) | No | Game exe + native selftest exe |
-| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **70 pass / 0 fail** on Stage VIII source |
-| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,614,439 payload bytes, deterministic pack SHA-256 |
-| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **31 / 31** reference pass; picks, throws, ignite, burn, refuel, rekindle, reset |
-| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | **18 / 18** reference pass; slow, reduced scope |
-| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Real PNG frames; reference `burning-304` hash below |
+| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **98 pass / 0 fail** (about 14 s) |
+| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,635,140 payload bytes, deterministic pack SHA-256 |
+| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **46 / 46** reference pass (about 152 s, launched with `--lang ru`); point-select, burn, refuel, rekindle, R refill, cold restart, two R-recovery retries |
+| Shell contract | `<python with Pillow> tests\shell_contract.py --exe bin\Firelight.exe --out reports\shell-contract` | Hardware recommended | **Yes** | **46 / 46** on the final exe; splash early/cleanup, default borderless fullscreen, F11/Alt+Enter toggles, `--windowed`, `--no-splash`, error paths |
+| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | Not rerun for merged v0.2; prior-version reference only |
+| i18n E2E (`tests/i18n_e2e.py`, Pillow) | `<python-with-Pillow> tests\i18n_e2e.py --exe bin\Firelight.exe --out reports\i18n` | Hardware recommended | **Yes** for splash/hover; offscreen lang/captures headless | language selection contract, paired RU/EN captures, RU/EN splash PrintWindow previews, paired hover F12 |
+| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Real v0.2 floor frames in both UI languages; example hashes below |
 
-The reference numbers describe the Stage VIII build used for v0.1 verification
+The reference numbers describe the merged v0.2 build used for verification
 on the RTX 3060 test host. If you change the source or thresholds, rerun and
 update the docs/PR with **your** measured result; do not copy these numbers as
 if they were your run.
@@ -25,7 +27,7 @@ if they were your run.
 ## 2. Building
 
 Prerequisites and the exact command are in [../README.md](../README.md#build-from-source).
-`build.ps1` writes only inside `public-repo/bin/` and `public-repo/obj/`; both
+`build.ps1` writes only inside `bin/` and `obj/` of the checkout; both
 are ignored by Git. It invokes the Python packer and pins the runtime inventory:
 any unexpected shader/asset drift fails the build instead of producing a
 half-stale embedded executable.
@@ -34,7 +36,8 @@ Useful switches: `-Clean` (remove `obj/` first), `-NoTests` (skip native test
 exe), `-TestsOnly` (skip game exe/pack). The normal verification command is the
 full clean build with no switches besides `-Clean`.
 
-The built game exe is ~96.3 MB; the selftest exe is ~1.44 MB. MSVC GUI-subsystem
+The built v0.2 game exe is ~96.8 MB; the selftest exe is ~1.53 MB. The build
+removes the large intermediate resource objects after linking. MSVC GUI-subsystem
 process invocation from PowerShell does not always wait; for capture commands
 use the `cmd /c start "" /wait /b ...` form shown below, or run the console test
 directly (PowerShell waits for console programs). Build output may carry
@@ -49,27 +52,53 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
 ```
 
 - Exit code 0 only when all checks pass; stdout includes per-check lines and
-  `RESULT pass=70 fail=0`; `--out` writes machine-readable JSON including the
+  `RESULT pass=98 fail=0`; `--out` writes machine-readable JSON including the
   check details. `--trace` adds per-step diagnostics for investigation.
   Use `qa-output\session-selftest.log` with PowerShell redirection if you need
   the complete output saved.
 - It links `final_session.cpp` and `stage4_physics.cpp` with the real
-  `lib/Jolt.lib` and drives a real `GameSession`/`stage4::World` at fixed steps.
+  `lib/Jolt.lib` and drives a real `GameSession`/`world::World` at fixed steps.
   No window, GPU, embedded extraction, or input injection is involved. This is
   a core/gameplay test, not a rendering test.
-- It takes roughly 30 seconds on the v0.1 reference machine and uses default
-  1× burn scale. Do not set `FIRELIGHT_BURN_SCALE` for the native selftest; its
-  600 s horizon assertions expect the normal clock.
+- It takes roughly 14 seconds on the reference machine and uses default 1× burn
+  scale. Do not set `FIRELIGHT_BURN_SCALE` for the native selftest; its golden
+  per-log duration assertions expect the normal clock.
 
-**Coverage in the 70-check suite**
+**Coverage in the 98-check suite (70 earlier + 21 burn/gameplay + 7 language/catalogue added in v0.2)**
 
 - Initial 15-log layout/settle, deterministic energy/pose digest, pickup with
   deterministic jitter and held body out of the solver, held collisions ignored,
   mouse aim-plane and arrow yaw/pitch quaternion rotations, bounds/clamps.
 - Release with real velocity/tumble → flight → contact → sleep → in-hearth;
   scripted three-throw setup; ignite; exact ten-minute batch deadline; refuel
-  timing; rekindle from warm embers; cold-ember non-rekindle; reset.
-- **Stage VIII geometry/physics checks:**
+  timing; rekindle from warm embers; cold-ember non-rekindle; programmatic reset.
+- **v0.2 mass-sized burn (adds 4 checks and updates the timing expectations):**
+  the duration mapping is monotone, a clamped power law inside its guards and
+  falls back to the reference for invalid mass; the 15 shipped logs' durations
+  follow their real hull mass (kindling 364.18–369.92 s, quarter ash
+  530.39–547.45 s, quarter oak 566.71–585.50 s, half-split birch
+  773.71–823.61 s); every enrolled log uses the pow-1.30 curve of its own
+  duration; the six-log batch finishes one by one at
+  365.42/530.55/547.60/585.65/773.85/791.97 s instead of together at 600 s.
+  Refuel/rekindle deadlines become `bornAt + that log's own duration`.
+- **v0.2 gameplay (adds 17 checks):** R before ignition re-stacks only the rack;
+  R while burning keeps all six members' thermal state, clocks and poses;
+  R after burnout recycles exactly the three spent rack-origin logs into
+  pristine spares while keeping the three hearth-origin ashes bit-equal; a
+  recycled spare thrown back rekindles the preserved ember bed; R during a
+  later burning phase recycles three spent rack logs while the live log burns
+  on; point-select finds visible spares, picks exactly the pointed id (not only
+  the default top log), and ignores hearth logs, ash and empty space; five
+  consecutive batches run on ONE world through R refill and burnout, followed
+  by a sixth batch (bt ≈ 3134.6 s after five batches, 3720.2 s after six).
+- **v0.2 language/catalogue (adds 7 checks):** `--lang auto|ru|en` request parsing
+  and invalid-value rejection; Windows UI classification (LANG_RUSSIAN or a
+  preferred tag with primary subtag `ru` → `ru`, else `en`, incl. `uk-UA` and
+  `bur-RU`); precedence CLI > env > Windows with invalid env ignored; selection
+  log format for auto/env/CLI; catalogue completeness (116 strings: English
+  column contains no Cyrillic, Russian is Russian, no empty strings); spot
+  wording; `SetCurrent` switches every caller.
+- **burn-geometry geometry/physics checks:**
   - `burn_collider_matches_visible_log_envelope_at_25_50_75_95_100` — live Jolt
     tight hull bounds vs rendered log envelope at each burn fraction; worst
     observed delta ~0.68 mm (Jolt convex radius).
@@ -90,7 +119,7 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
   - `lateburn_refuel_rests_on_the_visible_slab_not_on_the_old_full_hulls` — at
     540 s a fresh log contacts the slab, has zero wood contacts, and rests at
     slab height (no invisible old hull support).
-- Some earlier checks were adapted when Stage VIII changed real physical rest
+- Some earlier checks were adapted when burn-geometry changed real physical rest
   positions (for example a late fresh log now rests on the slab and waits for
   collapsed lumps to settle). Those adaptations were justified by measured
   geometry, not unexplained tolerance loosening. If you change burn behavior,
@@ -111,39 +140,54 @@ a second test while another one drives the app.
 py -3.12 tests\live_e2e.py
 ```
 
-Defaults: 1440×810, seed 7, `FIRELIGHT_BURN_SCALE=24`, output in ignored
-`qa-output/live/hardware-scale24/` and logs in `qa-output/logs/live/hardware-scale24/`.
+Defaults: `--windowed 1440x810` (the GUI itself defaults to borderless
+fullscreen), seed 7, `FIRELIGHT_BURN_SCALE=24`, output in ignored
+`reports/live/hw-scale24/` and logs in `reports/logs/live/hw-scale24/`.
 Options include `--exe`, `--cwd` (use an isolated copy in an empty folder for
 portability checks), `--width`, `--height`, `--seed`, `--burn-scale`, `--uncapped`,
 `--strip-env`, `--env KEY=VALUE`, and `--slow-software`. See `--help`.
 
-What the reference 31-check run covers:
+What the reference 46-check run covers:
 
 1. Attach and inspect the initial window: 15 logs, all asleep/in-world; rack and
    hearth pose layout.
-2. Real left-click picking from the 3D rack; held log follows the mouse on the
-   hold plane and is out of Jolt; deterministic ±10° yaw jitter.
+2. Point at three DIFFERENT rack spares (top-middle, top-left, top-right) and
+   left-click: the runtime logs a `hover: spare id=..` and the picked id equals
+   the hovered id; the held log follows the mouse on the hold plane and is out
+   of Jolt; deterministic ±10° yaw jitter.
 3. Arrow keys (yaw about world Y, pitch about camera-right) reach the renderer
    and match the title/session state; click, Space, and Enter throws use real
    release velocities/tumble; thrown logs settle asleep in the hearth.
 4. Three spares placed → ignite → accelerated burn advances in real time.
-5. While burning, the rack remains pickable; picking switches to wide aiming,
-   throwing a fourth log enrolls it, extends the deadline by 600 s; after the
-   original deadline the original six are consumed and the fresh log is the sole
-   live member; extended batch eventually burns out with no flames.
-6. From `BurnedOut`, a fresh spare thrown onto warm embers rekindles; burn clock
-   continues (not reset); new log heats/burns while old ash stays terminal; its
-   own ten-minute horizon completes; **R** resets to a fresh 15-log world.
+5. Mass-sized timing on the real fire: the initial projected deadline is
+   791.83 s; at 540 s the kindling (365 s) and lighter ash (530 s) are already
+   ash while four originals still burn; reaching into the hero-framed rack
+   sliver focuses the rack and picks a spare by hover raycast; the refuelling
+   piece contributes its own `bornAt + duration` deadline; at 840 s the original
+   six are ash and the fresh log is the ONLY live member; the extended batch
+   burns out at that own deadline.
+6. From `BurnedOut`, another hero-sliver spare is picked by pointing, thrown
+   onto the warm embers and rekindles; burn clock continues (not reset); the
+   new log heats/burns for its own horizon while old ash stays terminal; the
+   second burnout leaves eight terminal ashes.
+7. **R after burnout** reloads the rack: the title keeps `phase=BurnedOut`, the
+   paused clock and `ash=3`; the log line reports recycled=5, rackSpares=12;
+   the five spent rack-origin logs (10, 11, 12, plus the two picked later) are
+   fresh spares at the rack, the hearth-origin ashes 13–15 keep their place.
+   Three more point-picked fresh logs open `ReadyToIgnite` again, Space re-ignites
+   without resetting the world clock, the new fire heats the fresh logs while
+   old ash stays dead; **R while this fire burns** keeps `burning=3`, clocks
+   running and `keptBurning=3 unchanged=1`.
 
-The reference hardware run passed **31/31 checks, exit 0**. The burn acceleration
-is 24×; this is an accelerated functional E2E, **not** a normal-speed gameplay
-benchmark. The executable's heartbeat log reported 60.0 fps on the RTX 3060 at
-1440×810 with vsync during the run. For real performance claims, measure with
+The reference hardware run passed **46/46 checks, exit 0** in about 107 s. The
+burn acceleration is 24×; this is an accelerated functional E2E, **not** a
+normal-speed gameplay benchmark. For real performance claims, measure with
 burn scale 1.0 and report methodology (see AGENTS.md).
 
-Outputs include `live-00-initial.png` through the final reset, mid-flight and
-burning/refuel/rekindle frames, `live-e2e.json` with every check, the driver
-log, and exe diagnostics. The public repo does not commit these generated
+Outputs include `live-00-initial.png` through the final third-fire frame,
+mid-flight and burning/refuel/rekindle/R-refill/cold-restart frames,
+`live-e2e.json` with every check, the driver log, and exe diagnostics. The
+public repo does not commit these generated
 frames; attach the selected real frames/GIF needed for a PR as required by
 CONTRIBUTING.md (GitHub PR attachments are fine; avoid bloating Git history).
 
@@ -153,14 +197,14 @@ CONTRIBUTING.md (GitHub PR attachments are fine; avoid bloating Git history).
 py -3.12 tests\warp_live_smoke.py
 ```
 
-This sets `FIRELIGHT_FORCE_WARP=1`, uses 800×450 and the slow-software
-wait/tolerance profile, and stops after the first
-burnout and reset. It deliberately does not run the full 31-check refuel/
-rekindle suite because software rendering is too slow for those wall-clock
-windows. Expect it to take minutes even for 18 checks; the reference run passed
-**18/18**. Do not infer general hardware speed or 60 fps from it. For WARP
-deterministic captures, pass `--software-render` (or the environment switch)
-and expect long render times.
+This sets `FIRELIGHT_FORCE_WARP=1`, uses `--windowed 800x450` and the
+slow-software wait/tolerance profile, and stops after the first burnout and
+reset. It deliberately does not run the full 46-check refuel/rekindle suite
+because software rendering is too slow for those wall-clock windows. Expect it
+to take minutes. It was **not rerun** for the merged v0.2 build; earlier
+versions passed their reduced WARP smoke. Do not infer general hardware speed
+or 60 fps from it. For WARP deterministic captures, pass `--software-render`
+(or the environment switch) and expect long render times.
 
 ## 5. Deterministic offscreen captures
 
@@ -187,9 +231,12 @@ cmd /c start "" /wait /b .\bin\Firelight.exe --capture qa-output\burning-304.png
 Get-FileHash .\qa-output\burning-304.png -Algorithm SHA256
 ```
 
-The Stage VIII reference hardware build produces PNG SHA-256
+The v0.1 reference hardware build produced PNG SHA-256
 `3b708f2aae546b932105abce82b680a90f47e38f6c2e591b84f9dec7d0428fea` for this
-exact command (2,345,699 bytes). Other reference captures from `gp_capture.py`:
+exact command (2,345,699 bytes). **v0.2 legitimately produces different PNGs**
+because each log now follows its own mass-sized burn progress and the HUD
+caption changed; capture fresh hashes from your build. The table below is the
+v0.1 reference set only:
 
 | Name | State / `--burn-time` | Reference PNG SHA-256 |
 |---|---|---|
@@ -215,9 +262,9 @@ isolated copy and got the same hash, as did a rebuild of the public tree.
 | `flight` | As `held`, releases with the real throw velocity/tumble, advances `--flight-steps` fixed steps (default 5), then renders the released pose. |
 | `ready` | Runs the scripted three spare throws to settled logs; stops at `ReadyToIgnite` before ignition. |
 | `burning` | Runs the ready script, ignites, advances the combustion clock to `--burn-time` (default 2.5 s) while still `Burning`. `burning-000` uses 0. |
-| `burned` | Runs ready + ignite, steps until `BurnedOut` (~600.167 s), and if `--burn-time` exceeds the stopped burn clock, keeps cooling embers for the extra `T - burnClock` seconds. |
+| `burned` | Runs ready + ignite, steps until `BurnedOut` when the last initial log is consumed (about 792 s clock for the scripted seed-7 batch), and if `--burn-time` exceeds the stopped burn clock, keeps cooling embers for the extra `T - burnClock` seconds. |
 | `refuel` | Ignites, advances to `--refuel-at` (default 540 s), performs a scripted spare throw as a new burning log, then advances to `--burn-time` (default 620 s); must still be `Burning`. |
-| `rekindle` | Burns the initial batch fully out, script-throws a fresh spare onto the warm embers, and advances to `--burn-time` (default 30 s after it rekindles); must be `Burning`; clock continues. |
+| `rekindle` | Burns the initial batch fully out, script-throws a fresh spare onto the warm embers, and advances to `--burn-time` (default 30 s after it rekindles); must be `Burning`; clock continues; the fresh log's mass-sized horizon applies. |
 | `refuelmulti` | Burns while adding five spares at 120/220/320/420/520 s at spread aim points; stops at `--burn-time` (default 620 s); must be `Burning`. |
 
 `--flight-steps` accepts 0–600. `--aim-*` applies to `held`/`flight` (the
@@ -227,9 +274,10 @@ exit with code 2; a capture that cannot reach its requested phase returns
 non-zero and logs why. Always check exit code and log tail, not just for a PNG
 file existing.
 
-Example for a longer aging capture: `--state burned --burn-time 780` renders
-after ~180 s of post-burnout ember cooling. A `burning` capture requested past
-the batch deadline will not satisfy the "still Burning" condition.
+Example for a longer aging capture: `--state burned --burn-time 980` renders
+after ~188 s of post-burnout ember cooling relative to the ~792 s scripted
+finish. A `burning` capture requested past the batch's last mass-sized deadline
+will not satisfy the "still Burning" condition.
 
 ## 6. Diagnostics, portability, and environment switches
 
@@ -247,7 +295,7 @@ On success the log includes:
 ```text
 backend: physics=JoltPhysics-CPU active_physics=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP
 backend: note="Physics is always JoltPhysics-CPU. Rendering uses hardware D3D11 when available and falls back to Microsoft WARP software rendering."
-diagnose: PASS assets=54 files 94614439 bytes mode=embedded ... cacheState=... physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP warp_forced=0
+diagnose: PASS assets=54 files 94635140 bytes mode=embedded ... cacheState=... physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP warp_forced=0
 ```
 
 The process exits 0. `--diagnose` runs **before D3D initialization** and reports
@@ -268,15 +316,71 @@ empty folder, create a separate empty working directory, optionally set
 `FIRELIGHT_CACHE_ROOT` to a test-owned path, run `--diagnose --log <outside>`
 and a deterministic capture from that empty cwd, and confirm (a) exit 0/log
 lines, (b) the exe folder contains only `Firelight.exe` afterwards, (c) the PNG
-is produced, and (d) cache files are verified under the cache root. The Stage
-VIII reference run verified 54 files/94,614,439 bytes and `cacheState=fresh`
+is produced, and (d) cache files are verified under the cache root. The v0.1 reference run verified 54 files/94,614,439 bytes (v0.2 after comment-only shader cleanup: 94,635,140) and `cacheState=fresh`
 then reuse in an independent isolated copy. `--software-render` gives a
 reproducible compatibility run; it changes presentation only.
 
-**No CUDA runtime or driver is required, used, or checked.** There is no GPU
-physics backend: diagnostics report the static `JoltPhysics-CPU` physics policy
-and the hardware-first/WARP render policy. WARP is a slow fallback and is not
-suitable for normal play; see [GPU requirements for good performance](../README.md#gpu-requirements-for-good-performance).
+**Physics is CPU-only.** No GPU-compute runtime or driver is required, used, or
+checked, and there is no GPU physics backend: diagnostics report the static
+`JoltPhysics-CPU` physics policy and the hardware-first/WARP render policy.
+WARP is a slow fallback and is not suitable for normal play; see
+[GPU requirements for good performance](../README.md#gpu-requirements-for-good-performance).
+
+### Shell contract (`tests/shell_contract.py`)
+
+```powershell
+<python-with-Pillow> tests\shell_contract.py --exe bin\Firelight.exe --out reports\shell-contract
+```
+
+The contract needs Pillow (for PrintWindow captures/mean RGB); the bundled
+DSH runtime Python has it. The default and capture scenarios pass `--lang ru`
+so the Russian splash/HUD references are host-independent; one check verifies
+`default_language_selected_ru_logged` (46 checks total). It launches the real exe and observes its windows externally
+(`tools/shell_probe.py`): the splash is the first visible Firelight window, is
+topmost on the primary monitor during startup, paints non-zero pixels, reports
+real progress milestones and closes before the game window appears. The
+default game window is `WS_POPUP` on `rcMonitor` with no caption/thickframe and
+not topmost; the same run records `foreground_at_ready`, requires
+`GetForegroundWindow() == game hwnd` with the title `Firelight v0.2 | …`, and
+checks the `focus: … foreground=1` + `display: shown … foreground=1` log lines.
+(When the suite itself is launched unattended by a background agent whose GUI
+holds the foreground, the OS may refuse the grant; the check then requires the
+complete `focus: after-show / posted-startup / first-frame` attempt log and
+reports the externally held foreground honestly.) With `--windowed 1440x810`, F11 and Alt+Enter each toggle to the
+popup and back to the saved 1440×810 client four times in total. `--no-splash`
+and headless modes never create a splash. `FIRELIGHT_ASSET_DIR` pointing at an
+incomplete tree shows the error dialog with the splash still present and keeps
+exit code 7. Offscreen `--capture` is exercised with the splash disabled. Pass
+`--exe`/`--out` explicitly; the test creates its own isolated probe processes
+and closes them.
+
+## 6b. Localisation E2E (`tests/i18n_e2e.py`)
+
+```powershell
+<python-with-Pillow> tests\i18n_e2e.py --exe bin\Firelight.exe --out reports\i18n
+<python-with-Pillow> tests\i18n_e2e.py --exe bin\Firelight.exe --out reports\i18n --only lang --only captures --only splash --only hover
+```
+
+The suite needs Pillow. It drives only the real exe and real windows and never
+changes Windows language settings. Sections: `lang` (19 checks) reads
+`--diagnose --log` for `--lang ru|en|auto`, `FIRELIGHT_LANG`, precedence,
+invalid env warning and invalid CLI exit 2; `captures` renders paired RU/EN
+offscreen states (ready, burning 60 s, burned warm, burned cold at 1800 s,
+held) and requires `--lang auto` and env override to reproduce explicit-language
+PNGs byte-for-byte; `splash` launches real cold-cache windows in RU and EN and
+checks every status/detail is localised (English progress has no Cyrillic) with
+PrintWindow first-frame/milestone previews; `hover` launches real windowed RU/EN
+instances, posts `WM_MOUSEMOVE` at the top-middle spare, verifies `hover=11` and
+saves F12 frames showing `TAKE LOG #11` / `ВЗЯТЬ ПОЛЕНО #11`. The branch report
+The branch report `reports/stage11-i18n/README.md` documents the original
+localisation runs; the integration run on the final exe is under
+`reports/stage10-final/i18n-final/`.
+
+Language selection: `--lang` beats `FIRELIGHT_LANG`, which beats Windows when
+`--lang` is absent/auto. Windows selects `ru` when `GetUserDefaultUILanguage()`
+primary language is Russian or any `GetUserPreferredUILanguages` tag has
+primary subtag `ru`; all other languages select English. Developer logs,
+`--help` and CLI errors stay English; the live window title stays ASCII.
 
 ## 7. Evidence standards and common traps
 
@@ -308,9 +412,9 @@ suitable for normal play; see [GPU requirements for good performance](../README.
   live claims; report warm-up, sample count, min/median/p95, vsync, GPU/driver.
 - **Visual review:** open every cited frame. Use contact sheets only to select;
   inspect full-resolution captures for detail claims. Note that the HUD is
-  Russian in v0.1 and accelerated-test timers are not real wall time.
-- **Media provenance:** hero.gif is encoded from 12 real `reports/stage8-burnfix/live/hw-scale24`
-  F12 frames via `tools/make_gif.py` (Pillow); the checked-in screenshots are
+  Russian in v0.2 and accelerated-test timers are not real wall time.
+- **Media provenance:** hero.gif is encoded from 12 real F12 frames from the
+  v0.1 reference live run via `tools/make_gif.py` (Pillow); the checked-in screenshots are
   byte-for-byte copies of the v0.1 reference captures. Keep the source frames,
   tool command, source exe/pack hash, and state with any PR GIF. Never substitute
   a mockup or AI image.

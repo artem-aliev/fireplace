@@ -1,4 +1,4 @@
-// stage8-burnfix scratch probe: prints collider/visual deformation telemetry.
+// burn geometry scratch probe: prints collider/visual deformation telemetry.
 #include "../src/final_session.h"
 #include "../src/splitwood_collision.h"
 
@@ -12,9 +12,9 @@
 #include <algorithm>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
-using firelight::stage4::Vec3;
-using firelight::stage4::World;
+using firelight::world::LogPose;
+using firelight::world::Vec3;
+using firelight::world::World;
 
 struct Throw { float aimX, aimZ, yawDeg, pitchDeg; };
 static const Throw kThrows[3] = { { 0.10f, 0.05f, 96.0f, -8.0f }, { -0.08f, 0.05f, 96.0f, 16.0f }, { -0.08f, 0.05f, 96.0f, 24.0f } };
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     if (!sessionMode) {
         // ---------------- World-level API checks ----------------
         std::printf("=== World-level burn deformation probe ===\n");
-        firelight::stage4::WorldConfig c = GameSession::MakeConfig();
+        firelight::world::WorldConfig c = GameSession::MakeConfig();
         World w(c);
         std::printf("world valid=%d err=%s\n", (int)w.valid(), w.lastError().c_str());
         for (int i = 0; i < 600 && !w.allLogsSleeping(); ++i) w.step();
@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
             Vec3 mn{}, mx{};
             w.logColliderBounds(id, mn, mx);
             // expected visual envelope from the published render dims + hull vertices
-            const auto& mv = firelight::stage4::splitwood_assets::kVariants[p.meshVariant];
+            const auto& mv = firelight::world::splitwood_assets::kVariants[p.meshVariant];
             const float kx = (2.0f * p.halfLength * p.axialScale) / mv.length_m;
             const float kr = (p.buttRadius * p.radialScale) / mv.r0_m;
             if (t == 0.0f) {

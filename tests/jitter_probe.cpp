@@ -1,4 +1,4 @@
-// stage8-jitterfix scratch probe: per-fixed-step motion / sleep / rebuild telemetry
+// jitter audit scratch probe: per-fixed-step motion / sleep / rebuild telemetry
 // for the deterministic scripted burn (same three throws as --capture).
 //
 // Links the SAME final_session.obj + Jolt stage4_physics.obj that are linked into
@@ -22,9 +22,9 @@
 #include <vector>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
-using firelight::stage4::Quat;
-using firelight::stage4::Vec3;
+using firelight::world::LogPose;
+using firelight::world::Quat;
+using firelight::world::Vec3;
 
 static const float kDeg = 57.29577951308232f;
 
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
                 float want = 0.0f;
                 if (tb.consumed) want = 1.0f;
                 else if (s.IsBurningMember((std::uint32_t)id)) want = (float)tb.burn;
-                const int pending = firelight::stage4::World::burnStageFor(want) - s.World().logBurnStage((std::uint32_t)id);
+                const int pending = firelight::world::World::burnStageFor(want) - s.World().logBurnStage((std::uint32_t)id);
                 if (pending > 0) pendingSum += pending;
             }
             if (inBurnWindow) {

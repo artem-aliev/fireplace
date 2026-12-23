@@ -1,11 +1,11 @@
-# Link bin/drop_probe-baseline.exe against the UNMODIFIED stage8-jitterfix physics source
+# Link bin/drop_probe-baseline.exe against the UNMODIFIED jitter audit physics source
 # (same probe object + final_session.obj as the current drop probe).  Only used to obtain the
 # before/after baseline with the identical probe code.
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $obj = Join-Path $project 'obj'
 $bin = Join-Path $project 'bin'
-$stage8 = Join-Path (Split-Path -Parent $project) 'stage8-jitterfix\src'
+$stage8 = Join-Path (Split-Path -Parent $project) 'jitter audit\src'
 $joltInc = Join-Path $project 'vendor\JoltPhysics-5.3.0'
 $joltLib = Join-Path $project 'lib\Jolt.lib'
 $baseObj = Join-Path $obj 'baseline'; New-Item -ItemType Directory -Force -Path $baseObj | Out-Null

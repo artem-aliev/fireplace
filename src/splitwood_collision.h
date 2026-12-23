@@ -7,7 +7,7 @@
 #pragma once
 #include <cstddef>
 
-namespace firelight::stage4::splitwood_assets {
+namespace firelight::world::splitwood_assets {
 struct Vertex { float x, y, z; };
 struct VariantMeta {
     const char* name;
@@ -1169,4 +1169,4 @@ inline constexpr VariantMeta kVariants[4] = {
     { "split_kindling_birch", 0.300000000f, 0.128000000f, 0.200000000f, kHull_KindlingBirch, 455 },
 };
 
-} // namespace firelight::stage4::splitwood_assets
+} // namespace firelight::world::splitwood_assets

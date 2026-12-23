@@ -1,10 +1,10 @@
-// Diagnostic-only probe for Stage V splitwood rack settling. Not part of the selftest.
+// Diagnostic-only probe for earlier splitwood rack settling. Not part of the selftest.
 #include "../src/final_session.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-using namespace firelight::stage4;
+using namespace firelight::world;
 
 int main(int argc, char** argv) {
     int maxSteps = argc > 1 ? std::atoi(argv[1]) : 600;

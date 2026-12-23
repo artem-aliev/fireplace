@@ -1,13 +1,13 @@
-"""Stage VI-light deterministic capture driver.
+"""earlier-light deterministic capture driver.
 
-Runs either the frozen stage5-final baseline exe (baseline-stage5/bin) or the
-stage6-light exe (bin/FirelightStage6Light.exe) with explicit args and optional
+Runs either the frozen final baseline exe (baseline-stage5/bin) or the
+lighting exe (bin/Firelight v0.2Light.exe) with explicit args and optional
 FB_* / CF_* environment overrides.  Used for the before/after matrix, the
-flicker series and the gain sweeps in reports/stage6-light.
+flicker series and the gain sweeps in reports/lighting.
 
 Usage:
-  py -3.12 experiments/stage6-light/scripts/light_capture.py --exe after --tag try2 \
-      --outdir reports/stage6-light/artifacts/try2 --logdir reports/stage6-light/logs/try2 \
+  py -3.12 experiments/lighting/scripts/light_capture.py --exe after --tag try2 \
+      --outdir reports/lighting/artifacts/try2 --logdir reports/lighting/logs/try2 \
       --env FB_ROOT_FLUX=2.2,FB_DIFF=0.75 --shots bt5,bt5b,ready
 Shots: bt5, bt5b (identical repeat), bt25, ready, burned, bt5-1080, and flick00..flick07
 (burn-time 4.80..5.10 by 0.05 s).  `--shots` accepts 'all' or a comma list; `--only` is a
@@ -29,8 +29,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
 EXES = {
-    "after": ROOT / "bin" / "FirelightStage6Light.exe",
-    "before": ROOT / "baseline-stage5" / "bin" / "FirelightStage5Candidate.exe",
+    "after": ROOT / "bin" / "Firelight v0.2Light.exe",
+    "before": ROOT / "baseline-stage5" / "bin" / "Firelight v0.2Candidate.exe",
 }
 W, H = "1600", "900"
 

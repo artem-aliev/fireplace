@@ -1,4 +1,4 @@
-// Firelight Stage IV -- true 3D rigid-body firewood simulation.
+// Firelight 3D -- true 3D rigid-body firewood simulation.
 //
 // Backend: JoltPhysics 5.3.0 (MIT), convex-hull rigid bodies inscribed in
 // tapered cylinders (20 facets per end ring), linear-cast continuous collision
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace firelight::stage4 {
+namespace firelight::world {
 
 struct Vec3 {
     float x = 0.0f;
@@ -66,19 +66,19 @@ struct LogPose {
     float tipRadius = 0.0f;     // ORIGINAL (unburned) tip radius
     float mass = 0.0f;
     float volume = 0.0f;
-    // [stage8-burnfix] Burn deformation currently APPLIED to both the visible
+    // [burn geometry] Burn deformation currently APPLIED to both the visible
     // mesh and the Jolt convex hull.  They use the same body-local transform
     // about pose.position: local Y (long axis) * axialScale, local X/Z * radialScale.
     // The effective (rendered / collided) dimensions are
     //   halfLength * axialScale, buttRadius * radialScale, tipRadius * radialScale.
-    // [stage8-jitterfix] The applied scale is a staircase: it only ever equals
+    // [jitter audit] The applied scale is a staircase: it only ever equals
     // one of the kBurnStageCount discrete stage shapes (and the renderer reads
     // exactly these applied values, so geometry never diverges from the hull).
     // Defaults are 1.0, so every pre-existing caller sees the unburned log.
     float axialScale = 1.0f;
     float radialScale = 1.0f;
     float burnDeform = 0.0f;    // consumed progress 0..1 the applied shape corresponds to
-    // Stage V: 0 quarter oak, 1 quarter ash, 2 half birch, 3 kindling birch.
+    // earlier: 0 quarter oak, 1 quarter ash, 2 half birch, 3 kindling birch.
     // Chosen once per body id by the weighted deterministic splitwood hash.
     int meshVariant = -1;
     bool held = false;          // removed from the solver while the player holds it
@@ -86,14 +86,14 @@ struct LogPose {
     bool sleeping = false;      // in-world and asleep
 };
 
-// [stage8-burnfix] One deterministic burn-deformation state, shared by the
+// [burn geometry] One deterministic burn-deformation state, shared by the
 // Jolt hull rebuild and the renderer (which reads LogPose::axialScale /
 // radialScale).  `consumed` is the per-log normalized burn progress 0..1.
 // Continuous reference curve (k = t^0.85): axial = 1 - 0.58 k, radial = 1 - 0.70 k
 //   t=0.25 -> axial 0.84, radial 0.80     t=0.50 -> 0.71 / 0.65
 //   t=0.75 -> 0.56 / 0.48                 t=1.00 -> 0.42 / 0.30 (low coal lump)
 //
-// [stage8-jitterfix] The game never applies that continuous curve every frame.
+// [jitter audit] The game never applies that continuous curve every frame.
 // Rebuilding a Jolt hull invalidates its contact cache, changes the mass and
 // wakes the body (and, through contacts, the bodies resting on it); doing that
 // every ~3 s (or every few fixed steps at 24x burn speed) keeps the whole pile
@@ -111,7 +111,7 @@ struct BurnDeform {
     float radialScale = 1.0f;
 };
 
-// [stage8-jitterfix] Number of discrete burn-collapse stages (0 = pristine ...
+// [jitter audit] Number of discrete burn-collapse stages (0 = pristine ...
 // kBurnStageCount = fully consumed coal lump).  Stage k has
 //   axialScale  = 1 - 0.58 * k / N
 //   radialScale = 1 - 0.70 * k / N
@@ -123,9 +123,9 @@ inline constexpr int kBurnStageCount = 20;
 // always brought to the requested stage at the next step boundary.
 inline constexpr int kBurnMaxPendingStages = 2;
 
-// [stage9-collapse] Burn-dependent CONTACT MATERIAL of one log.
+// [collapse] Burn-dependent CONTACT MATERIAL of one log.
 //
-// Stage VIII gave every log one constant material for its whole life
+// burn-geometry gave every log one constant material for its whole life
 // (restitution 0.02, friction 0.68, linear/angular damping 0.02/0.06,
 // max linear/angular speed 80/60).  A fresh log dropped onto a late-burn pile
 // therefore hit 5 %-mass coal clods with the same 2 % elastic response as a
@@ -199,7 +199,7 @@ struct StepStats {
     std::uint32_t contactPoints = 0;
 };
 
-// Geometry defaults match the Stage IV layout described in the report:
+// Geometry defaults match the 3D layout described in the report:
 // raised hearth in the middle, right-side display rack beyond its right cheek,
 // parallel spare logs with their axes toward the camera (+Z).
 struct WorldConfig {
@@ -270,7 +270,7 @@ struct WorldConfig {
     float rackSideHeight = 0.36f;
     float rackBackHeight = 0.36f;
     float rackLipHeight = 0.035f;
-    // [stage5-splitwood] Three-tier display rack.  The original close-packed
+    // [splitwood] Three-tier display rack.  The original close-packed
     // cylinders needed only one shelf; split wedges are asymmetric and cannot
     // form stable round-log grooves, so each row gets a real supporting slat.
     float rackRowPitch = 0.1065f;
@@ -317,18 +317,18 @@ public:
     // Yaw in radians applied to the held log's aim orientation; 0 if not held.
     float heldJitterYaw(std::uint32_t logId) const noexcept;
 
-    // ---- [stage8-burnfix / stage8-jitterfix] collision/visual burn deformation --
+    // ---- [burn geometry / jitter audit] collision/visual burn deformation --
     // Continuous reference curve for consumed progress t (0..1).  This is the
     // curve the stages quantise; it is NOT directly applied to a body.
     static BurnDeform burnDeformFor(float consumed) noexcept;
-    // [stage8-jitterfix] Staged deformation actually used by Jolt and the
+    // [jitter audit] Staged deformation actually used by Jolt and the
     // renderer: stage = floor(N * t^0.85) clamped to 0..N; stage k's shape is
     // burnDeformForStage(k), its combustion progress burnStageProgress(k).
     static int burnStageFor(float consumed) noexcept;
     static BurnDeform burnDeformForStage(int stage) noexcept;
     static float burnStageProgress(int stage) noexcept;
 
-    // [stage9-collapse] Contact material policy for an APPLIED burn stage
+    // [collapse] Contact material policy for an APPLIED burn stage
     // (WorldConfig defaults: restitution 0.02, friction 0.68, damping 0.02/0.06,
     // speed caps 80 m/s / 60 rad/s).  Stage 0 returns exactly those fresh-wood
     // values; stage kBurnStageCount returns the fully inelastic, heavily damped
@@ -350,7 +350,7 @@ public:
     // envelope of what is drawn.  The body keeps its world pose; only the shape,
     // volume-derived mass and inertia change, so gravity settles it naturally.
     //
-    // [stage8-jitterfix] Staged / hysteretic policy (monotone collapse):
+    // [jitter audit] Staged / hysteretic policy (monotone collapse):
     //  * the target is the stage burnStageFor(consumed); stages never go back;
     //  * an applied stage is HELD until the target reaches the next stage;
     //  * the next stage is rebuilt only when the body is asleep, or when an
@@ -391,6 +391,35 @@ public:
     // The log keeps LinearCast CCD and gyroscopic torque for its whole life.
     bool releaseHeld(std::uint32_t logId, Vec3 linearVelocity, Vec3 angularVelocity);
 
+    // ---- [gameplay] R-refill + point-select support ------------------------
+    // Return one rack-origin log (id 1..12) to its ORIGINAL default rack slot as
+    // a pristine, full-size, dynamic, in-world body: convex hull, mass, inertia
+    // and contact material are rebuilt for burn stage 0, the pose is the
+    // canonical def pose/orientation, linear+angular velocity are zero, the burn
+    // request is 0 and the body is activated.  Id, rack tag, rack row and mesh
+    // variant never change, so the log is a normal pickable spare again.
+    // refusals: unknown id, id >= 13 (not a rack slot), or a held log.
+    //
+    // The GameSession decides WHEN this is allowed (only spent/consumed logs or
+    // fresh strays, never a burning member).  So that the world stays coherent:
+    //  * every fused ember lump is released to Dynamic and activated (each one
+    //    re-fuses once it is asleep + anchored again), and every other in-world
+    //    dynamic log is activated, so anything that was resting on the recycled
+    //    body drops under real gravity in Jolt and re-settles instead of
+    //    hovering on a stale support;
+    //  * the recycled log's shape revision is bumped (monotone counter);
+    //  * no other log's pose, hull, mass or burn progress is written.
+    // Not re-entrant with a held log: callers release/refill around it.
+    bool respawnRackLog(std::uint32_t logId);
+
+    // Exact ray cast against one log's LIVE Jolt convex hull (the same hull the
+    // renderer draws: pristine or burn-scaled, at its current Jolt pose).
+    // `rayOrigin` is in world metres; `rayDirection` is a world-space vector
+    // whose length is the maximum distance to test (need not be normalised).
+    // On a hit returns true and the distance from the origin in `outDistance`.
+    // Never mutates the world; unknown ids / non-finite input return false.
+    bool raycastLog(std::uint32_t logId, Vec3 rayOrigin, Vec3 rayDirection, float &outDistance) const noexcept;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -400,4 +429,4 @@ private:
     std::vector<StaticBox> noBoxes_;
 };
 
-} // namespace firelight::stage4
+} // namespace firelight::world

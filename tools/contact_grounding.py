@@ -1,14 +1,14 @@
-"""Measure contact-root grounding from real HDR fire dumps (Stage V, splitwood).
+"""Measure contact-root grounding from real HDR fire dumps (earlier, splitwood).
 
 Inputs produced by the candidate exe with CF_STEPS=96/56, CF_TRACE=1,
 FLAME_DEBUG_DUMP=<dir>, at --state burning --burn-time 5.0 1600x900:
-  reports/stage5-final/steps-sweep/burning-bt5.0-cf{96,56}.log
-  reports/stage5-final/steps-sweep/dump-burning-bt5.0-cf{96,56}/fire_1.bin
+  reports/final/steps-sweep/burning-bt5.0-cf{96,56}.log
+  reports/final/steps-sweep/dump-burning-bt5.0-cf{96,56}/fire_1.bin
 
 For every MAIN root (an actual Jolt contact point, not a satellite) this finds
 the nearest emitting HDR fire pixel in the projected 1600x900 image, within 90 px.
 It reports median / mean / max distance and fractions within 4/8/12 px.
-Run: py -3.10 experiments/stage5-final/tools/contact_grounding.py
+Run: py -3.10 experiments/final/tools/contact_grounding.py
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage5-final"
+REPORT = WS / "reports" / "final"
 SWEEP = REPORT / "steps-sweep"
 OUT = REPORT / "artifacts" / "contact-grounding.json"
 sys.path.insert(0, str(ROOT / "tools"))

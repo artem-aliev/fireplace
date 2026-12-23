@@ -1,13 +1,13 @@
-"""Quality / clipping verification for stage6-perf against the current default.
+"""Quality / clipping verification for perf against the current default.
 
 Reuses perf_metrics.compare (PSNR, 8x8-luma SSIM, per-channel diff, Y' stats) and
-adds the Stage VI clipping counters (any channel >=254, Y' >=240, all channels
+adds the earlier clipping counters (any channel >=254, Y' >=240, all channels
 >=250) for the whole frame and the firebox ROI, plus >1/>2-level changed pixel
 fractions.  Pillow + numpy only.
 
 Usage:
-  <bundled python> experiments/stage6-perf/tools/perf_verify.py --out reports/stage6-perf/artifacts/quality.json ^
-      --pair "ready|reports/stage6-final/captures/final/final-ready-1600x900.png|reports/stage6-perf/captures/perf-1600/perf-ready-1600x900.png"
+  <bundled python> experiments/perf/tools/perf_verify.py --out reports/perf/artifacts/quality.json ^
+      --pair "ready|reports/final/captures/final/final-ready-1600x900.png|reports/perf/captures/perf-1600/perf-ready-1600x900.png"
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ WS = ROOT.parents[1]
 sys.path.insert(0, str(HERE))
 from perf_metrics import compare, load_rgb, ssim8, yprime  # noqa: E402
 
-ROIS = {  # firebox ROI used by Stage VI QA; scaled 0.9 for 1440x810
+ROIS = {  # firebox ROI used by earlier QA; scaled 0.9 for 1440x810
     (1600, 900): (122, 90, 1184, 804),
     (1440, 810): (110, 81, 1066, 724),
 }

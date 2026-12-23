@@ -1,7 +1,7 @@
-// Firelight Stage IV-final — throw-parameter sweep helper (development tool).
+// Firelight 3D renderer — throw-parameter sweep helper (development tool).
 // Finds deterministic, arrow-key-reproducible throw parameters (yaw/pitch in
 // multiples of 8 deg) that land rack logs inside the hearth.
-// Usage: FirelightStage4ThrowSweep.exe <stage: 1|2|3> [throw1 x z yaw pitch] [throw2 x z yaw pitch]
+// Usage: Firelight v0.2ThrowSweep.exe <stage: 1|2|3> [throw1 x z yaw pitch] [throw2 x z yaw pitch]
 #include "../src/final_session.h"
 #include <cmath>
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <string>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
+using firelight::world::LogPose;
 
 struct T { float x, z, yaw, pitch; };
 

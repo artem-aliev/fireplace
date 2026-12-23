@@ -1,6 +1,6 @@
-"""Stage VI-light metrics (display-referred sRGB 8-bit PNGs; numpy + Pillow).
+"""earlier-light metrics (display-referred sRGB 8-bit PNGs; numpy + Pillow).
 
-Measures, for the frozen Stage V frames ("before") and the stage6-light frames ("after"):
+Measures, for the frozen earlier frames ("before") and the lighting frames ("after"):
   * per-ROI mean/median/p10/p90/p99 luminance Y' = 0.2126 R + 0.7152 G + 0.0722 B;
   * warm chroma (mean R - mean B) in the same ROI;
   * local gradients: mean |grad Y'| (central differences), p95 |grad Y'| and the RMS of a
@@ -11,8 +11,8 @@ Measures, for the frozen Stage V frames ("before") and the stage6-light frames (
   * temporal flicker: ROI mean Y' over the 8 deterministic burn-time frames 4.80..5.15 s.
 
 Usage:
-  py -3.10 experiments/stage6-light/tools/stage6_light_metrics.py \
-      --art reports/stage6-light/artifacts --out reports/stage6-light/artifacts/metrics.json
+  py -3.10 experiments/lighting/tools/stage6_light_metrics.py \
+      --art reports/lighting/artifacts --out reports/lighting/artifacts/metrics.json
 """
 from __future__ import annotations
 
@@ -184,8 +184,8 @@ def hash_table(folder: Path) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--art", default="reports/stage6-light/artifacts")
-    ap.add_argument("--out", default="reports/stage6-light/artifacts/metrics.json")
+    ap.add_argument("--art", default="reports/lighting/artifacts")
+    ap.add_argument("--out", default="reports/lighting/artifacts/metrics.json")
     args = ap.parse_args()
     art = Path(args.art)
     out: dict = {"note": "Display-referred sRGB 8-bit PNGs, 1600x900 logical ROIs (scaled for 1920x1080). Y' = 0.2126R+0.7152G+0.0722B on 0..255.", "pairs": {}}

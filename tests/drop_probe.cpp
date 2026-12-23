@@ -1,4 +1,4 @@
-// stage9-collapse drop probe: deterministic "add a fresh log onto the burning /
+// collapse drop probe: deterministic "add a fresh log onto the burning /
 // coal pile" experiment.  Replays the scripted pre-roll (3 throws -> ignite ->
 // burn to --burn-at [-> burn out + settle]), then performs ONE scripted refuel
 // throw with the SAME GameSession/World code the exe renders with, and records
@@ -30,9 +30,9 @@
 #include <vector>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
-using firelight::stage4::Quat;
-using firelight::stage4::Vec3;
+using firelight::world::LogPose;
+using firelight::world::Quat;
+using firelight::world::Vec3;
 
 struct Throw { float aimX, aimZ, yawDeg, pitchDeg; };
 static const Throw kThrows[3] = {

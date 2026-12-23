@@ -1,8 +1,9 @@
-// Firelight Stage VII-portable — embedded asset archive reader / unpacker.
+// Firelight portable — embedded asset archive reader / unpacker.
 // Self-contained: no third-party libraries, no additional DLL imports (CNG is
 // deliberately not used; SHA-256 below is a plain implementation).
 #include "embedded_assets.h"
 #include "embedded_pack_id.h"
+#include "i18n.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -22,6 +23,8 @@
 namespace fs = std::filesystem;
 
 namespace firelight::embedded {
+
+namespace i18n = firelight::i18n;
 namespace {
 
 constexpr char kMagic[8] = { 'F', 'L', 'P', 'A', 'K', '1', '\r', '\n' };
@@ -361,11 +364,18 @@ bool HashFileMatches(const std::wstring& path, uint64_t expectedSize, const uint
     return true;
 }
 
-bool VerifyCacheDir(const std::wstring& finalDir, const PackView& view, const std::string& packSha, std::string& why) {
+bool VerifyCacheDir(const std::wstring& finalDir, const PackView& view, const std::string& packSha, std::string& why,
+                    firelight::startup::ProgressSink* progress = nullptr) {
     std::string marker;
     if (!ReadMarker(JoinWin(finalDir, kCompleteMarker), marker)) { why = "cache dir has no .complete marker"; return false; }
     if (marker != packSha) { why = "cache dir .complete marker belongs to a different pack"; return false; }
-    for (const Entry& e : view.entries) {
+    for (size_t i = 0; i < view.entries.size(); ++i) {
+        const Entry& e = view.entries[i];
+        if (progress && (i % 3 == 0 || i + 1 == view.entries.size())) {
+            wchar_t detail[96];
+            swprintf_s(detail, i18n::T(i18n::StrId::ProgCachedFilesDetail), i + 1, view.entries.size());
+            progress->OnProgress(0.014f + 0.078f * (float)i / (float)view.entries.size(), i18n::T(i18n::StrId::ProgCheckingResources), detail);
+        }
         const std::wstring dest = JoinWin(finalDir, RelW(e.rel));
         if (!IsRegularFile(dest)) { why = "cached file missing: " + e.rel; return false; }
         std::string perWhy;
@@ -385,9 +395,16 @@ bool WriteAll(HANDLE h, const uint8_t* p, size_t n, DWORD& e) {
     return true;
 }
 
-bool ExtractAllTo(const std::wstring& stagingDir, const PackView& view, const std::string& packSha, std::string& err) {
+bool ExtractAllTo(const std::wstring& stagingDir, const PackView& view, const std::string& packSha, std::string& err,
+                  firelight::startup::ProgressSink* progress = nullptr) {
     const uint8_t* payload = view.data + (size_t)view.payloadOffset;
-    for (const Entry& e : view.entries) {
+    for (size_t i = 0; i < view.entries.size(); ++i) {
+        const Entry& e = view.entries[i];
+        if (progress) {
+            wchar_t detail[96];
+            swprintf_s(detail, i18n::T(i18n::StrId::ProgUnpackingFileDetail), i + 1, view.entries.size());
+            progress->OnProgress(0.022f + 0.070f * (float)i / (float)view.entries.size(), i18n::T(i18n::StrId::ProgUnpackingResources), detail);
+        }
         const std::wstring dest = JoinWin(stagingDir, RelW(e.rel));
         const std::wstring parent = ParentWin(dest);
         if (!parent.empty()) {
@@ -427,11 +444,12 @@ bool ExtractAllTo(const std::wstring& stagingDir, const PackView& view, const st
 // unpack into a private staging directory, verify every file hash, then install
 // it with an atomic directory rename.
 bool TryAtCacheBase(const std::wstring& cacheBase, const PackView& view, const std::string& packSha, const std::string& cacheKey,
-                    std::wstring& assetRoot, std::wstring& cacheState, bool& extracted, std::string& err) {
+                    std::wstring& assetRoot, std::wstring& cacheState, bool& extracted, std::string& err,
+                    firelight::startup::ProgressSink* progress = nullptr) {
     std::string ignored;
     if (!cacheBase.empty() && IsAbsoluteWin(cacheBase)) {
         const std::wstring finalDir = JoinWin(cacheBase, Widen(cacheKey));
-        if (VerifyCacheDir(finalDir, view, packSha, ignored)) {
+        if (VerifyCacheDir(finalDir, view, packSha, ignored, progress)) {
             assetRoot = finalDir; cacheState = L"reuse"; extracted = false;
             return true;
         }
@@ -450,7 +468,7 @@ bool TryAtCacheBase(const std::wstring& cacheBase, const PackView& view, const s
         std::filesystem::create_directories(std::filesystem::path(Extended(stagingDir)), ec);
         if (ec) { err = "cannot create staging directory under " + NarrowUtf8(cacheBase) + ": " + ec.message(); return false; }
         std::string exErr;
-        if (!ExtractAllTo(stagingDir, view, packSha, exErr)) {
+        if (!ExtractAllTo(stagingDir, view, packSha, exErr, progress)) {
             RemoveTree(stagingDir);
             err = exErr;
             return false;
@@ -555,10 +573,11 @@ std::wstring TrimTrailingSeparators(std::wstring s) {
 
 } // namespace
 
-AssetPrepareResult PrepareEmbeddedAssets() {
+AssetPrepareResult PrepareEmbeddedAssets(firelight::startup::ProgressSink* progress) {
     const double t0 = QpcMs();
     AssetPrepareResult r;
     r.packSha256 = FIRELIGHT_PACK_SHA256_HEX;
+    if (progress) progress->OnProgress(0.006f, i18n::T(i18n::StrId::ProgCheckingBuiltin), i18n::T(i18n::StrId::ProgReadArchiveDetail));
 
     PackView view;
     std::string perr;
@@ -574,11 +593,13 @@ AssetPrepareResult PrepareEmbeddedAssets() {
     }
     r.fileCount = (unsigned)view.entries.size();
     r.totalBytes = view.payloadSize;
+    if (progress) progress->OnProgress(0.010f, i18n::T(i18n::StrId::ProgCheckingBuiltin), i18n::T(i18n::StrId::ProgArchiveReadDetail));
     const std::string packSha = NarrowUtf8(FIRELIGHT_PACK_SHA256_HEX);
 
     // Optional unpacked/modded asset tree: explicit, never a silent fallback.
     const std::wstring overrideDir = EnvW(L"FIRELIGHT_ASSET_DIR");
     if (!overrideDir.empty()) {
+        if (progress) progress->OnProgress(0.02f, i18n::T(i18n::StrId::ProgCheckingResources), i18n::T(i18n::StrId::ProgReadUnpackedDetail));
         std::error_code ec;
         fs::path rootPath = fs::absolute(fs::path(overrideDir), ec);
         if (ec) rootPath = fs::path(overrideDir);
@@ -598,6 +619,7 @@ AssetPrepareResult PrepareEmbeddedAssets() {
             return r;
         }
         r.ok = true;
+        if (progress) progress->OnProgress(0.098f, i18n::T(i18n::StrId::ProgResourcesReady), i18n::T(i18n::StrId::ProgExternalFolderDetail));
         r.elapsedMs = QpcMs() - t0;
         return r;
     }
@@ -610,7 +632,8 @@ AssetPrepareResult PrepareEmbeddedAssets() {
         std::wstring root, state;
         bool extracted = false;
         std::string err;
-        if (TryAtCacheBase(base, view, packSha, packSha.substr(0, 32), root, state, extracted, err)) {
+        if (progress) progress->OnProgress(0.012f, i18n::T(i18n::StrId::ProgCheckingCache), i18n::T(i18n::StrId::ProgLookingForCopyDetail));
+        if (TryAtCacheBase(base, view, packSha, packSha.substr(0, 32), root, state, extracted, err, progress)) {
             r.ok = true;
             r.assetRoot = root;
             r.cacheDir = root;
@@ -618,6 +641,8 @@ AssetPrepareResult PrepareEmbeddedAssets() {
             r.cacheState = state;
             r.cacheReused = (state == L"reuse");
             r.extracted = extracted;
+            if (progress) progress->OnProgress(0.098f, i18n::T(i18n::StrId::ProgResourcesReady),
+                                               i18n::T(extracted ? i18n::StrId::ProgFilesVerifiedDetail : i18n::StrId::ProgCachedVerifiedDetail));
             r.elapsedMs = QpcMs() - t0;
             return r;
         }

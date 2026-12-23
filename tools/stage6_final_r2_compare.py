@@ -1,8 +1,8 @@
 """Compare merged r2 added light against the archived merged r1 frames/metrics.
 
 Inputs:
-  reports/stage6-final/archive-r1/metrics.json    (merged r1: light calibration 98BF4255 branch era)
-  reports/stage6-final/artifacts/metrics.json    (current merged r2)
+  reports/final/archive-r1/metrics.json    (merged r1: light calibration 98BF4255 branch era)
+  reports/final/artifacts/metrics.json    (current merged r2)
 
 For each ROI, "added light" is default meanY - same-exe zero-new-light fallback
 meanY. The ratio r2_added / r1_added measures how much of the r1 bounce/GGX/sheen
@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WS = HERE.parents[2]
-REP = WS / "reports" / "stage6-final"
+REP = WS / "reports" / "final"
 R1 = REP / "archive-r1" / "metrics.json"
 R2 = REP / "artifacts" / "metrics.json"
 OUT = REP / "artifacts" / "r2-vs-r1-light.json"

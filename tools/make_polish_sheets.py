@@ -1,9 +1,9 @@
-"""Before/after contact sheets for the Stage IV polish pass.
+"""Before/after contact sheets for the 3D polish pass.
 
-BEFORE = reports/stage4-final/artifacts (accepted candidate exe 2806c82e..., untouched)
-AFTER  = reports/stage4-polish/artifacts (polished exe, deterministic captures)
+BEFORE = reports/final/artifacts (accepted candidate exe 2806c82e..., untouched)
+AFTER  = reports/polish/artifacts (polished exe, deterministic captures)
 Run with the bundled Python (Pillow):
-  <deps>/python.exe experiments/stage4-final/tools/make_polish_sheets.py
+  <deps>/python.exe experiments/final/tools/make_polish_sheets.py
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-BEFORE = WS / "reports" / "stage4-final" / "artifacts"
-AFTER = WS / "reports" / "stage4-polish" / "artifacts"
+BEFORE = WS / "reports" / "final" / "artifacts"
+AFTER = WS / "reports" / "polish" / "artifacts"
 
 PANELS = [
     ("cap-empty-1600x900.png", "initial (Gathering) - wide framing"),
@@ -44,8 +44,8 @@ def main() -> int:
     sheet = Image.new("RGB", (SW, SH), (13, 11, 10))
     d = ImageDraw.Draw(sheet)
     fh, fc = font(22), font(15)
-    d.text((PAD + 4, 10), "BEFORE  -  accepted Stage IV 2806c82e  (wide zoom 0.68, bright rack, end-on logs)", fill=(238, 222, 198), font=fh)
-    d.text((PAD + W + 2 * PAD + 4, 10), "AFTER  -  stage4-polish EA68F7E9  (wide 0.86 / fire hero 1.24, dark rack, sideways logs)", fill=(238, 226, 196), font=fh)
+    d.text((PAD + 4, 10), "BEFORE  -  accepted 3D 2806c82e  (wide zoom 0.68, bright rack, end-on logs)", fill=(238, 222, 198), font=fh)
+    d.text((PAD + W + 2 * PAD + 4, 10), "AFTER  -  polish EA68F7E9  (wide 0.86 / fire hero 1.24, dark rack, sideways logs)", fill=(238, 226, 196), font=fh)
     for i, (name, cap) in enumerate(PANELS):
         y = HEAD + PAD + i * (H + CAP + PAD)
         for c, (src, tag) in enumerate(((BEFORE, "BEFORE"), (AFTER, "AFTER"))):
@@ -65,8 +65,8 @@ def main() -> int:
     SH2 = HEAD + len(key) * (KH + CAP + PAD) + PAD
     s2 = Image.new("RGB", (SW2, SH2), (13, 11, 10))
     d2 = ImageDraw.Draw(s2)
-    d2.text((PAD + 4, 10), "BEFORE  -  Stage IV 2806c82e", fill=(238, 222, 198), font=fh)
-    d2.text((PAD + KW + 2 * PAD + 4, 10), "AFTER  -  stage4-polish EA68F7E9", fill=(238, 226, 196), font=fh)
+    d2.text((PAD + 4, 10), "BEFORE  -  3D 2806c82e", fill=(238, 222, 198), font=fh)
+    d2.text((PAD + KW + 2 * PAD + 4, 10), "AFTER  -  polish EA68F7E9", fill=(238, 226, 196), font=fh)
     for i, (name, cap) in enumerate(key):
         y = HEAD + PAD + i * (KH + CAP + PAD)
         for c, (src, tag) in enumerate(((BEFORE, "BEFORE"), (AFTER, "AFTER"))):

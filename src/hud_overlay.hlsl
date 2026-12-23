@@ -1,4 +1,4 @@
-// [stage4-perf] Live HUD overlay for the swap-chain presentation path.
+// [perf] Live HUD overlay for the swap-chain presentation path.
 //
 // The HUD is still drawn by GDI+ (Hud::Draw, unchanged text/layout/AA) but into a
 // cached transparent premultiplied BGRA8 layer that is re-rendered only when the

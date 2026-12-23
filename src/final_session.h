@@ -1,11 +1,11 @@
 #pragma once
 
-// Firelight Stage IV-final — game session: the interaction / thermal model
-// around the native JoltPhysics 3D rigid-body world (stage4::World, copied
-// unmodified from experiments/stage4-physics/src).
+// Firelight 3D renderer — game session: the interaction / thermal model
+// around the native JoltPhysics 3D rigid-body world (world::World, copied
+// unmodified from experiments/world-physics/src).
 //
-// Replaces the Stage III planar burning::World / stage3::SceneModel completely:
-//   * 15 logs = 12 spares in the right-hand rack + 3 hearth logs (stage4::World)
+// Replaces the legacy planar burning::World / stage3::SceneModel completely:
+//   * 15 logs = 12 spares in the right-hand rack + 3 hearth logs (world::World)
 //   * pickup / aim / release are real 3D body operations (quaternion poses,
 //     ±10 deg deterministic pickup jitter, held body removed from the solver)
 //   * mouse unprojection onto the horizontal hold plane gives world (x,z)
@@ -40,7 +40,7 @@ inline constexpr float kAimDefaultZ = 0.10f;
 inline constexpr int kPlacedNeeded = 3;           // rack logs at rest in the hearth to unlock ignition
 inline constexpr float kAimStepDeg = 8.0f;        // one arrow press (degrees)
 inline constexpr float kPitchLimitDeg = 65.0f;    // pitch clamp (degrees, about the camera-right axis)
-// [stage6-throw] Natural flat toss.  Stage IV-polish forced a world +Y yaw spin
+// [throw] Natural flat toss.  3D polish forced a world +Y yaw spin
 // (kThrowYawSpin = 6.25 rad/s) plus a 2.6 rad/s end-over-end tumble and a
 // 0.8 rad/s roll so that thrown logs would not settle end-on; the side effect
 // was a log visibly spinning like a propeller in the screen plane while it was
@@ -59,16 +59,51 @@ inline constexpr float kThrowRollJitter = 0.08f;   // rad/s bound about the log'
 inline constexpr float kThrowSideJitter = 0.012f;  // m/s bound lateral (camera-right) release speed
 inline constexpr float kThrowLiftJitter = 0.010f;  // m/s bound extra release lift
 inline constexpr float kMaxFrameDt = 0.05f;
-// [stage7-core] Ten-minute burn.  kBurnTimeMax is the normalized full-burn
-// horizon of ONE log, measured in *combustion-clock* seconds: the effective hot
-// time accumulated through the contact-heat gate (only while the log is a
-// member of a Burning hearth).  At the default FIRELIGHT_BURN_SCALE=1 the
-// combustion clock is the real simulation clock, so one batch is consumed at
-// ~600 s.  A log added later starts its own 600 s horizon at its enrollment
-// (bornAt) and therefore extends Burning past the batch-1 deadline.
-inline constexpr double kBurnTimeMax = 600.0;
+// [mass-sized burn] Mass-sized burn duration.  The earlier-X model gave every
+// log the same 600 s full-burn horizon, so six logs that were enrolled together
+// crossed every collider rebuild / material stage / fusion threshold on the
+// same fixed step: one pile-wide collapse wave.  The horizon of ONE log is now
+// derived from its own PRISTINE wood size, measured at enrollment:
+//
+//     burnDuration(m) = clamp(kBurnRefDuration * (m / kBurnRefMassKg)^p,
+//                             kBurnDurationMin, kBurnDurationMax)
+//
+// m is the real Jolt hull mass of the unburned log (kg): convex-hull volume of
+// that log's split-wood variant, scaled to its own length/radius spec, times the
+// seasoned-hardwood density 560 kg/m^3.  It is therefore the same wood quantity
+// the gravity/inertia solver uses, and it differs slightly even between logs of
+// the same variant (they have different length/radius specs).
+//
+// Exponent p = 0.60 sits between the two textbook surface/energy limits for a
+// quiescent solid: constant surface flux gives t ~ L ~ m^(1/3), while constant
+// mass-loss rate gives t ~ m.  Real split firewood with the same shape family
+// and weather is an interpolation; 0.60 is a stated engineering heuristic, NOT
+// a measured kinetic law.  With the reference piece (0.80 kg, a typical
+// quarter-split log) this reproduces the previous ten-minute horizon exactly:
+// a log of kBurnRefMassKg always burns for kBurnRefDuration = 600 s.  The
+// shipped 15 logs span 364.2 s (kindling) .. 823.6 s (half-split birch); the
+// clamps [240 s, 960 s] only guard hypothetical lighter/heavier logs and do not
+// bind for any shipped id.
+//
+// The duration is fixed for the log's whole life (set at enrollment).  At the
+// default FIRELIGHT_BURN_SCALE=1 the combustion clock is the real simulation
+// clock; a log added later starts its own horizon at its own enrollment
+// (bornAt).  The normalized progress of log i is u_i = burnClock_i /
+// burnDuration_i, burn_i = 1 - (1-u_i)^1.30, and log i is consumed when
+// burnClock_i >= burnDuration_i.  All contact-heat gating is unchanged.
+inline constexpr double kBurnRefDuration = 600.0;   // s, the old 10-minute horizon, for a reference-mass log
+inline constexpr double kBurnRefMassKg = 0.80;      // kg, pristine Jolt hull mass of the reference piece
+inline constexpr double kBurnMassExponent = 0.60;   // heuristic mass -> duration exponent
+inline constexpr double kBurnDurationMin = 240.0;   // s (4:00) clamp, lower guard
+inline constexpr double kBurnDurationMax = 960.0;   // s (16:00) clamp, upper guard
+// Pure mass -> full-burn duration mapping in combustion-clock seconds.  Exactly
+// kBurnRefDuration at kBurnRefMassKg; monotone increasing; clamped to
+// [kBurnDurationMin, kBurnDurationMax].  A non-finite / non-positive mass is
+// treated as the reference mass so a caller can never create a zero-length or
+// infinite burn.
+double BurnDurationForMass(double massKg);
 inline constexpr float kBurnEnd = 1.0f;           // burn >= kBurnEnd  <=>  consumed/ash
-// [stage7-core] After a log is consumed its Jolt body stays at rest as the ash
+// [burn] After a log is consumed its Jolt body stays at rest as the ash
 // skeleton of the ember bed.  emberHeat starts at the log's last live heat and
 // decays as exp(-t / kEmberTau) on the combustion clock.  BurnedOut can be
 // rekindled by throwing a fresh log onto the hearth while EmberHeat() is at
@@ -81,14 +116,16 @@ const wchar_t* PhaseNameW(Phase p);
 
 // Contact-driven host thermal model (heuristic, NOT a heat solver).  A hearth
 // log heats from the weights of its REAL Jolt contacts during Burning and
-// cools when it has none.  [stage7-core] Burn progress is no longer a fast
+// cools when it has none.  [burn] Burn progress is no longer a fast
 // exponential: burnClock accumulates dt * gate(heat), with the same smooth
 // contact-heat gate as before, and the normalized progress follows the
-// concave curve burn(u) = 1 - (1-u)^1.30 with u = burnClock / kBurnTimeMax.
-// Reference trajectory for a supported log (heat ~0.96): t=60 s -> burn 0.128,
-// t=300 s -> 0.593, t=540 s -> 0.908, t=600 s -> 1.000 (consumed).  Losing
-// contact cools the log and pauses its clock; it does not extinguish it and
-// does not resurrect a consumed log.
+// concave curve burn(u) = 1 - (1-u)^1.30 with u = burnClock / burnDuration_i.
+// [mass-sized burn] burnDuration_i is per log (see BurnDurationForMass above);
+// the reference 600 s trajectory for a supported 0.80 kg log remains
+// t=60 s -> burn 0.128, t=300 s -> 0.593, t=540 s -> 0.908, t=600 s -> 1.000
+// (consumed).  Lighter logs reach the same normalized thresholds earlier,
+// heavier ones later.  Losing contact cools the log and pauses its clock; it
+// does not extinguish it and does not resurrect a consumed log.
 struct ThermalParams {
     double heatRate = 1.15;
     double heatUpTau = 0.40;
@@ -96,9 +133,9 @@ struct ThermalParams {
     double woodContact = 1.0;
     double floorContact = 0.60;
     double wallContact = 0.12;
-    // [stage4-final] Jolt separates resting bodies by up to the 1.5 mm penetration
+    // [final] Jolt separates resting bodies by up to the 1.5 mm penetration
     // slop and reports those as slightly negative (speculative) contacts.  The
-    // Stage III -0.8 mm gate could therefore drop EVERY resting contact of a
+    // legacy -0.8 mm gate could therefore drop EVERY resting contact of a
     // log that happened to sleep at -1..-2 mm (observed live for the front log).
     // -3 mm keeps all genuine resting/support contacts and still drops air gaps.
     double contactPenMin = -0.003;
@@ -108,7 +145,7 @@ struct ThermalParams {
 struct ContactSource {
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float w = 0.0f;
-    // [stage9-char] partner body id (1..15 = log, 1001 floor, 1005 hearth slab,
+    // [char] partner body id (1..15 = log, 1001 floor, 1005 hearth slab,
     // other = wall/rack) and the thermal hotness of this contact (0..1), derived
     // from the same fire / ember-bed heat the contact-rooted flame tongues use.
     // hotness is 0 for cold walls/racks and fades with a dying partner.
@@ -123,12 +160,19 @@ struct SimBody {
     double total = 0.0;       // summed real-contact weight this step
     ContactSource src[3];
     int nsrc = 0;
-    // [stage7-core] per-log combustion bookkeeping.  All times are in
+    // [burn] per-log combustion bookkeeping.  All times are in
     // combustion-clock seconds (physics dt * FIRELIGHT_BURN_SCALE).
     bool consumed = false;    // terminal: converted to embers/ash, never burns again
     double burnClock = 0.0;   // effective hot seconds accumulated through gate(heat)
     double age = 0.0;         // combustion seconds since this log joined the fire
     double bornAt = -1.0;     // burnTime_ at enrollment; -1 = never ignited
+    // [mass-sized burn] per-log horizon fixed at enrollment from the PRISTINE wood
+    // size: burnMassKg is the Jolt hull mass used, burnDuration the resulting
+    // full-burn duration in combustion-clock seconds (kBurnRefDuration for the
+    // 0.80 kg reference piece).  Both are 0 until the log is enrolled; reset on
+    // every enrollment (a consumed log never re-enrolls).
+    double burnMassKg = 0.0;  // kg, pristine hull mass (diagnostics / tests)
+    double burnDuration = 0.0; // s, this log's full-burn horizon on burnClock
     double emberHeat = 0.0;   // residual ember heat after consumption (decays)
     double ashAge = 0.0;      // combustion seconds since consumption
 };
@@ -145,7 +189,7 @@ struct Flame {
     float hot = 0.0f;
 };
 
-// [stage4-contactfire] One flame tongue root on a REAL Jolt contact patch of
+// [contact fire] One flame tongue root on a REAL Jolt contact patch of
 // the burning pile (world metres).  Created only from the session's contact
 // cache: wood-wood with both logs burning, or wood-hot floor.
 struct FireRoot {
@@ -175,14 +219,25 @@ struct Lcg {
 
 // What happened on the last gameplay action (for logs / tests).
 struct ActionInfo {
-    std::string action;        // pick | release | ignite | reset | none
+    std::string action;        // pick | release | ignite | refill | rekindle | none
     std::uint32_t logId = 0;
     float x = 0, y = 0, z = 0;
-    firelight::stage4::Vec3 velocity{};
-    firelight::stage4::Vec3 angularVelocity{};
+    firelight::world::Vec3 velocity{};
+    firelight::world::Vec3 angularVelocity{};
     float jitterYawDeg = 0.0f;
     float yawDeg = 0.0f;
     float pitchDeg = 0.0f;
+};
+
+// [gameplay] Outcome of one R "reload the rack" action (see RefillRack()).
+struct RefillReport {
+    int rackSpares = 0;    // fresh pickable spares resting at the rack after the refill (0..12)
+    int reseated = 0;      // untouched/never-burned rack-origin logs returned to their canonical rack pose
+    int recycled = 0;      // consumed rack-origin logs revived as pristine rack spares (coldest ash first)
+    int keptBurning = 0;   // active burning members left exactly where / as they were (clock untouched)
+    int keptHearth = 0;    // fresh non-burning rack-origin logs in the hearth left where they were
+    int keptHeld = 0;      // the log in the player's hand (if any) left untouched
+    int ashLeft = 0;       // spent rack-origin logs still lying as ash/embers after the refill
 };
 
 class GameSession {
@@ -207,9 +262,26 @@ public:
     float Seed() const { return seed_; }
 
     // ---- gameplay ------------------------------------------------------------
-    // Pick the front/top rack spare (stage4::World::suggestPickLog).  The Jolt
+    // Pick the front/top rack spare (world::World::suggestPickLog).  The Jolt
     // body leaves the solver and receives its deterministic ±10 deg yaw jitter.
     bool TryPickDefault();
+    // [gameplay] Point-select: take ONE specific rack spare (must satisfy
+    // IsRackSpare(id)); identical Jolt pickup / jitter / aim initialisation as
+    // TryPickDefault, so pointing at a piece chooses exactly that piece.
+    bool TryPickSpare(std::uint32_t id);
+    // A pickable spare = a rack-origin log (id 1..12) that is in the world, not
+    // held, not a burning member, not consumed ash, and still resting in the
+    // rack region (same spatial rule as World::suggestPickLog).
+    bool IsRackSpare(std::uint32_t id) const;
+    std::vector<std::uint32_t> RackSpareIds() const;
+    // Nearest rack spare whose LIVE Jolt convex hull is hit by the ray
+    // (origin + direction; the direction length is the maximum distance).
+    std::uint32_t SpareAtRay(const firelight::world::Vec3& rayOrigin, const firelight::world::Vec3& rayDirection,
+                             float* outDistance = nullptr) const;
+    // Point-and-click: raycast the visible spare hulls and pick the nearest
+    // hit.  Returns true and the picked log id in outId (0 on a miss).
+    bool TryPickAtRay(const firelight::world::Vec3& rayOrigin, const firelight::world::Vec3& rayDirection,
+                      std::uint32_t& outId, float* outDistance = nullptr);
     bool IsHolding() const { return heldId_ != 0; }
     std::uint32_t HoldId() const { return heldId_; }
     // Mouse unprojection result (world x,z on the hold plane); clamped to aim area.
@@ -228,7 +300,24 @@ public:
     bool Release(bool throwIt);
     // Gathering/Ready: ignites when ReadyToIgnite.
     bool TryIgnite();
-    // R key: hard reset.
+    // [gameplay] R key: reload the RIGHT-HAND RACK, not the world.
+    //  * every fresh (never-ignited) rack-origin log outside the hearth that is
+    //    not held is returned to its canonical rack pose (never-burned wood stays
+    //    pristine, the pile is simply re-stacked);
+    //  * consumed rack-origin logs are revived as fresh rack spares, coldest ash
+    //    first, until the rack holds 12 fresh spares or no spent rack logs remain;
+    //  * burning members (and their clocks), warm embers in the hearth, fresh
+    //    logs the player already placed in the hearth, the held log, the burn
+    //    clock, the ember bed and the world step counter are all left intact.
+    // Returns what happened; the report also stays available via LastRefill().
+    RefillReport RefillRack();
+    const RefillReport& LastRefill() const { return lastRefill_; }
+    // UI-only hover feedback (id of a spare under the pointer, or 0).
+    std::uint32_t HoverId() const { return IsRackSpare(hoverId_) ? hoverId_ : 0u; }
+    void SetHoverId(std::uint32_t id) { hoverId_ = IsRackSpare(id) ? id : 0u; }
+
+    // Hard reset to a brand-new world (new game / tests; NOT the R key since
+    // gameplay).  Recreates the Jolt world, cold hearth and burn clock 0.
     void ResetToStart() { Reset(); }
 
     Phase GetPhase() const { return phase_; }
@@ -237,8 +326,11 @@ public:
     // default FIRELIGHT_BURN_SCALE=1.
     double BurnTime() const { return burnTime_; }
     // Projected combustion-clock time at which the last known fuel is fully
-    // consumed: max(bornAt + kBurnTimeMax) over every log ever enrolled.
-    // 600 for the initial batch, 540 + 600 = 1140 after adding a log at 540.
+    // consumed: max(bornAt + burnDuration_i) over every log ever enrolled
+    // ([mass-sized burn] burnDuration_i is per log, fixed at enrollment).  For
+    // the initial six logs this is the longest-lived one's bornAt + duration
+    // (e.g. 791.83 s for the scripted seed-7 batch), and after refuelling it is
+    // max(original projection, refuel bornAt + the refuel log's own duration).
     double FuelEndTime() const;
     // FIRELIGHT_BURN_SCALE (test / capture acceleration only, default 1.0).
     double BurnScale() const { return burnScale_; }
@@ -247,9 +339,16 @@ public:
     int PlacedCount() const;
     // ... of which asleep (settled).
     int PlacedSettledCount() const;
+    // [gameplay] Same two questions restricted to FRESH fuel: rack-origin
+    // logs in the hearth that are not terminal ash and not already burning
+    // members.  These are the logs a (re)ignition would enroll.  After a fire
+    // the consumed lumps keep counting in PlacedCount() (historical meaning)
+    // but they are never fuel again.
+    int FreshPlacedCount() const;
+    int FreshPlacedSettledCount() const;
     // Hearth-origin logs (ids 13..15) still in the world.
     int HearthOriginCount() const;
-    // [stage8-burnfix] HUD truth after logs start moving: rack logs still
+    // [burn geometry] HUD truth after logs start moving: rack logs still
     // resting at the rack (not picked / not thrown), and logs that count as
     // being in the firebox (placed pre-ignition; burning members + terminal
     // ash once lit).  The old "12 - PlacedCount()" assumed immobile colliders.
@@ -272,18 +371,18 @@ public:
     // Current held-log direction (or, when not holding, the aim direction).
     void AimAngles(float& yawDeg, float& pitchDeg) const;
     void AimPoint(float& x, float& z) const { x = aimX_; z = aimZ_; }
-    const firelight::stage4::World& World() const { return *world_; }
-    firelight::stage4::World& World() { return *world_; }
+    const firelight::world::World& World() const { return *world_; }
+    firelight::world::World& World() { return *world_; }
     const ThermalParams& Params() const { return tp_; }
     const std::vector<SimBody>& Thermal() const { return thermal_; }
     const std::vector<Flame>& Flames() const { return flames_; }
-    // [stage8-burnfix] The per-log thermal contact cache (2 cm merged patches,
+    // [burn geometry] The per-log thermal contact cache (2 cm merged patches,
     // strongest first): world position, weight and the partner body id
     // (1..15 = another log, 1001 = room floor, 1005 = hearth slab, walls...).
     // Read-only view for tests / diagnostics of what really supports a log.
     struct LogContactSource { float x = 0, y = 0, z = 0, w = 0; std::uint32_t other = 0; };
     std::vector<LogContactSource> LogContactSources(std::uint32_t id) const;
-    // [stage4-contactfire] contact-rooted flame tongues packed into the render state.
+    // [contact fire] contact-rooted flame tongues packed into the render state.
     const std::vector<FireRoot>& FireRoots() const { return fireRoots_; }
     int FireRootPatchCount() const { return fireRootPatchCount_; }   // unique real contact patches (after dedupe)
     int FireRootCandCount() const { return fireRootCandCount_; }     // raw one-sided contact entries considered
@@ -291,18 +390,18 @@ public:
     // Centroid of the hearth logs captured at ignition (legacy fire anchor).
     bool FireAnchor(float& x, float& y, float& z) const;
     // Placement / ignition classification of a pose (world metres).
-    static bool InHearth(const firelight::stage4::LogPose& p);
-    static bool InHearth(const firelight::stage4::Vec3& p);
-    static firelight::stage4::WorldConfig MakeConfig();
+    static bool InHearth(const firelight::world::LogPose& p);
+    static bool InHearth(const firelight::world::Vec3& p);
+    static firelight::world::WorldConfig MakeConfig();
 
     // Packs the renderer-independent frame (15 quaternion bodies, contacts,
     // rack colliders, flames, fire anchor).
     void BuildRenderState(GameRenderState& rs) const;
 
     // ---- quaternion helpers (public for the native selftest) -------------------
-    static firelight::stage4::Quat QMul(const firelight::stage4::Quat& a, const firelight::stage4::Quat& b);
-    static firelight::stage4::Quat QAxisAngle(float ax, float ay, float az, float radians);
-    static firelight::stage4::Vec3 QRotate(const firelight::stage4::Quat& q, const firelight::stage4::Vec3& v);
+    static firelight::world::Quat QMul(const firelight::world::Quat& a, const firelight::world::Quat& b);
+    static firelight::world::Quat QAxisAngle(float ax, float ay, float az, float radians);
+    static firelight::world::Vec3 QRotate(const firelight::world::Quat& q, const firelight::world::Vec3& v);
 
 private:
     void Reseed();
@@ -313,49 +412,52 @@ private:
     struct CachedContact { float x = 0, y = 0, z = 0, w = 0; std::uint32_t other = 0; };
     void RefreshContactCache();
     void UpdateThermal(double dtSim);
-    void UpdateContactHeat();        // [stage9-char] per-contact hotness for the char shader
+    void UpdateContactHeat();        // [char] per-contact hotness for the char shader
     void UpdateEmbers(double dtSim);
     void EnrollLog(std::uint32_t id);
     void EnrollHearthLogs();
     void ConsumeLog(std::uint32_t id);
-    void SyncBurnShapes();           // [stage8-burnfix] per-log burn -> Jolt hull deformation
+    void SyncBurnShapes();           // [burn geometry] per-log burn -> Jolt hull deformation
     bool TryRekindle();
-    void UpdateFireRoots();          // [stage4-contactfire] real Jolt contacts -> flame tongues
+    void UpdateFireRoots();          // [contact fire] real Jolt contacts -> flame tongues
     void UpdateFlames(float dtSim);
     void UpdatePhase();
     void BuildContacts(std::uint32_t id, DirectX::XMFLOAT4* out) const;
     void ApplyHeld();
     void RebuildAimQuat();
+    std::uint32_t DefaultSpareId() const;
 
-    std::unique_ptr<firelight::stage4::World> world_;
+    std::unique_ptr<firelight::world::World> world_;
     ThermalParams tp_;
     std::vector<SimBody> thermal_;
     std::vector<Flame> flames_;
-    std::vector<FireRoot> fireRoots_;   // [stage4-contactfire] contact-rooted tongues (<= kFinalMaxFireRoots packed)
+    std::vector<FireRoot> fireRoots_;   // [contact fire] contact-rooted tongues (<= kFinalMaxFireRoots packed)
     int fireRootPatchCount_ = 0;
     int fireRootCandCount_ = 0;
     std::vector<CachedContact> contactCache_[16];
-    std::vector<CachedContact> rootCache_[16];   // [stage4-contactfire] fuller manifold for flame tongues (thermal timing untouched)
+    std::vector<CachedContact> rootCache_[16];   // [contact fire] fuller manifold for flame tongues (thermal timing untouched)
     int noContactSteps_[16] = {};   // active-without-contact grace counter (0.25 s)
-    std::uint64_t shapeRevSeen_[16] = {};   // [stage8-burnfix] last Jolt hull revision consumed per log
+    std::uint64_t shapeRevSeen_[16] = {};   // [burn geometry] last Jolt hull revision consumed per log
     Lcg rng_{1u};
     float seed_ = 7.0f;
     double flameAcc_ = 0.0;
     double accum_ = 0.0;
     double burnTime_ = 0.0;
-    double burnScale_ = 1.0;       // [stage7-core] FIRELIGHT_BURN_SCALE (default 1.0)
+    double burnScale_ = 1.0;       // [burn] FIRELIGHT_BURN_SCALE (default 1.0)
     Phase phase_ = Phase::Gathering;
     std::uint32_t heldId_ = 0;
-    firelight::stage4::Quat aimQuat_{};
-    firelight::stage4::Quat pickupQuat_{};
+    firelight::world::Quat aimQuat_{};
+    firelight::world::Quat pickupQuat_{};
     float aimYawDeg_ = 0.0f;      // accumulated yaw about world +Y since pickup (degrees)
     float aimPitchDeg_ = 0.0f;    // accumulated pitch about the camera-right axis, clamped ±65 deg
     float aimX_ = kAimDefaultX, aimZ_ = kAimDefaultZ;
     float camRight_[3] = { 0.997564f, 0.0f, -0.069756f };   // camera azimuth 4 deg (renderer)
     bool burning_[16] = {};
     bool fireRefValid_ = false;
-    firelight::stage4::Vec3 fireRef_{};
+    firelight::world::Vec3 fireRef_{};
     ActionInfo last_;
+    RefillReport lastRefill_;
+    std::uint32_t hoverId_ = 0;
 };
 
 } // namespace finalgame

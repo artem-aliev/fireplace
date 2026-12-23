@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""stage7-final report: capture metrics, log-parsed per-log combustion state, sheets.
+"""v0.1 report: capture metrics, log-parsed per-log combustion state, sheets.
 
 Usage (bundled python with Pillow + numpy):
-  <python-with-pillow> experiments/stage7-final/tools/gp_report.py
-  <python-with-pillow> experiments/stage7-final/tools/gp_report.py --captures-dir reports/stage7-final/captures-warp-800x450 \
-      --logs-dir reports/stage7-final/logs/captures-warp-800x450 --out-dir reports/stage7-final/warp-800x450 --no-sheets
-Reads reports/stage7-final/captures/*.png + logs/captures/*.log (+ determinism/)
-and writes only under reports/stage7-final/.
+  <python-with-pillow> experiments/v0.1/tools/gp_report.py
+  <python-with-pillow> experiments/v0.1/tools/gp_report.py --captures-dir reports/v0.1/captures-warp-800x450 \
+      --logs-dir reports/v0.1/logs/captures-warp-800x450 --out-dir reports/v0.1/warp-800x450 --no-sheets
+Reads reports/v0.1/captures/*.png + logs/captures/*.log (+ determinism/)
+and writes only under reports/v0.1/.
 """
 import argparse
 import csv
@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 WS = Path(__file__).resolve().parents[3]
-REP = WS / "reports" / "stage8-burnfix"
+REP = WS / "reports" / "burn geometry"
 CAP = REP / "captures"
 LOGS = REP / "logs" / "captures"
 
@@ -226,9 +226,9 @@ def main():
           for n, cap in TIMELINE if have(n)]
     if len(tl) == 6:
         sheet(tl, REP / "sheet_timeline_3x2.png", 3, tile=(800, 450),
-              title="Firelight stage7-final · original batch · core per-log burn clock · 1600×900 (shown 800×450)")
+              title="Firelight v0.1 · original batch · core per-log burn clock · 1600×900 (shown 800×450)")
         sheet(tl, REP / "sheet_timeline_strip.png", 6, tile=(640, 360), label_h=42,
-              title="Firelight stage7-final · 0 → 60 → 180 → 360 → 540 → 600 s (burn from the per-log burnClock, not burnTime/600)")
+              title="Firelight v0.1 · 0 → 60 → 180 → 360 → 540 → 600 s (burn from the per-log burnClock, not burnTime/600)")
     trans = [("burning-540", "540 s · burning · last flames, heap settling"),
              ("burned-600", "600 s · BurnedOut · original six consumed (burn=1, fire=0)"),
              ("refuel-620", "620 s · refueled at 540 s · old six coals + fresh log (burn≈0.17) + flames"),
@@ -236,7 +236,7 @@ def main():
     tr = [(CAP / f"{n}.png", cap) for n, cap in trans if have(n)]
     if len(tr) == 4:
         sheet(tr, REP / "sheet_refuel_rekindle_2x2.png", 2, tile=(800, 450),
-              title="Firelight stage7-final · asymmetric per-log consumption · HUD counts from stage7-core")
+              title="Firelight v0.1 · asymmetric per-log consumption · HUD counts from burn")
     late = [(n, c) for n, c in zip(LATE, ["after burnout (emberHeat≈1.0)", "+180 s cooling (emberHeat≈0.37)",
                                          "+360 s cooling (emberHeat≈0.14)", "+540 s cooling (emberHeat≈0.05)"]) if have(n)]
     if len(late) >= 2:
@@ -245,7 +245,7 @@ def main():
             fin = frames[n]["log"]["summaries"][-1]
             caps.append((CAP / f"{n}.png", f"{c}   ·   emberHeat={fin['emberHeat']:.3f}"))
         sheet(caps, REP / "sheet_late_coals_heat.png", 2, tile=(800, 450),
-              title="Firelight stage7-final · ember glow driven by residual emberHeat (bodyFuel.w), not by burn=1")
+              title="Firelight v0.1 · ember glow driven by residual emberHeat (bodyFuel.w), not by burn=1")
 
     for name in names:
         if have(name):

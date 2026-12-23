@@ -1,12 +1,12 @@
-"""Documentation contact sheet from the deterministic Stage IV-final captures.
+"""Documentation contact sheet from the deterministic 3D renderer captures.
 Run with the bundled Python (Pillow):
-  <deps>/python.exe experiments/stage4-final/tools/make_sheet.py
+  <deps>/python.exe experiments/final/tools/make_sheet.py
 """
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
-ART = ROOT.parents[1] / "reports" / "stage4-final" / "artifacts"
+ART = ROOT.parents[1] / "reports" / "final" / "artifacts"
 PANELS = [
     ("cap-empty-1600x900.png", "1  initial: 12 rack logs (butt ends to camera) + 3 hearth logs, Jolt settled"),
     ("cap-held-1600x900.png", "2  LMB on rack: log #11 picked, +7.32 deg jitter, mouse XZ aim, projected HUD tag"),

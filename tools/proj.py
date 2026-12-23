@@ -44,11 +44,11 @@ def perspective_fov_rh(fov_deg, aspect, zn, zf):
 
 class Cam:
     def __init__(self, az=6.0, el=9.0, dist=1.13, fov=31.0, tx=0.0, ty=0.235, zoom=0.694, aspect=1600.0 / 900.0, offx=None, offy=None):
-        # [stage4-polish] optional explicit logical offset (offx, offy):
+        # [polish] optional explicit logical offset (offx, offy):
         #   logical_pixel = zoom * base_logical_pixel + (offx, offy)
         # which is exactly what FinalRenderer::updateCamera(viewMode) uses for its
         # two framings (wide and fire-hero).  When omitted, the historical fixed
-        # anchor (world origin at 648,756) is kept for the Stage III callers.
+        # anchor (world origin at 648,756) is kept for the legacy callers.
         self.p = (az, el, dist, fov, tx, ty, zoom, aspect)
         azr, elr = math.radians(az), math.radians(el)
         target = (tx, ty, 0.0)

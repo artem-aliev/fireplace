@@ -1,12 +1,12 @@
-"""Firelight Stage IV-perf - idle live FPS / profile driver.
+"""Firelight 3D-perf - idle live FPS / profile driver.
 
 Launches the game exe, waits for the interactive window, lets it run undisturbed
 for N seconds, optionally grabs the real on-screen window contents, then asks the
 window to close with WM_CLOSE and prints every heartbeat / profile line.
 
 Usage (bundled python with Pillow, or py -3.12 without --capture):
-  python tools/perf_live.py --exe bin/FirelightStage5Candidate.exe --width 1440 --height 810 \
-      --seconds 16 --log reports/stage4-perf/logs/x.log [--profile] [--uncapped] [--capture out.png]
+  python tools/perf_live.py --exe bin/Firelight v0.2Candidate.exe --width 1440 --height 810 \
+      --seconds 16 --log reports/perf/logs/x.log [--profile] [--uncapped] [--capture out.png]
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
-TITLE_PREFIX = "FirelightStage5 Candidate |"
+TITLE_PREFIX = "Firelight v0.2 Candidate |"
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 WM_CLOSE = 0x0010
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
@@ -126,14 +126,14 @@ def find_window(pid: int) -> int | None:
 def main() -> int:
     global TITLE_PREFIX
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=str(ROOT / "bin" / "FirelightStage5Candidate.exe"))
+    ap.add_argument("--exe", default=str(ROOT / "bin" / "Firelight v0.2Candidate.exe"))
     ap.add_argument("--width", type=int, default=1440)
     ap.add_argument("--height", type=int, default=810)
     ap.add_argument("--seconds", type=float, default=16.0)
     ap.add_argument("--warmup", type=float, default=0.0)
-    ap.add_argument("--log", default=str(ROOT.parents[1] / "reports" / "stage5-final" / "logs" / "idle-live.log"))
+    ap.add_argument("--log", default=str(ROOT.parents[1] / "reports" / "final" / "logs" / "idle-live.log"))
     ap.add_argument("--title-prefix", default=TITLE_PREFIX,
-                    help="window title prefix; use 'FirelightStage4 Final |' for the baseline/perf prototype exes")
+                    help="window title prefix; use 'Firelight v0.2 Final |' for the baseline/perf prototype exes")
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--uncapped", action="store_true")
     ap.add_argument("--seed", type=float, default=7.0)

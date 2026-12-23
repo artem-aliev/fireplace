@@ -1,15 +1,15 @@
 # Development helper: compile one extra console tool from tests/<name>.cpp against
 # the already-built final_session.obj + Jolt physics object (run build.ps1 first).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File experiments\stage4-final\tools\build_tool.ps1 -Name throw_sweep [-OutName FirelightStage4ThrowSweep]
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File experiments\final\tools\build_tool.ps1 -Name throw_sweep [-OutName Firelight v0.2ThrowSweep]
 param([Parameter(Mandatory=$true)][string]$Name, [string]$OutName = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $obj = Join-Path $project 'obj'
-if (-not (Test-Path "$obj\_vcenv.bat")) { throw 'run experiments/stage4-final/build.ps1 first' }
+if (-not (Test-Path "$obj\_vcenv.bat")) { throw 'run experiments/final/build.ps1 first' }
 $lines = & cmd.exe /d /c "$obj\_vcenv.bat"
 foreach ($line in $lines) { $i = $line.IndexOf('='); if ($i -gt 0) { Set-Item -Path ("Env:" + $line.Substring(0, $i)) -Value $line.Substring($i + 1) } }
 $env:TMP = "$obj\tmp"; $env:TEMP = "$obj\tmp"
-if (-not $OutName) { $OutName = "FirelightStage4_$Name" }
+if (-not $OutName) { $OutName = "Firelight v0.2_$Name" }
 Push-Location (Join-Path $obj 'jolt')
 try {
     & cl.exe /nologo /c /std:c++20 /utf-8 /EHsc /O2 /MT /fp:precise /I"$project\src" "/Fo$obj\" "$project\tests\$Name.cpp"

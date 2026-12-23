@@ -1,4 +1,4 @@
-# stage8-jitterfix fast iteration helper: recompile src/stage4_physics.cpp (Jolt defs as in
+# jitter audit fast iteration helper: recompile src/stage4_physics.cpp (Jolt defs as in
 # build.ps1) and relink it with the existing obj/final_session.obj + obj/jitter_probe.obj
 # into bin/jitter_probe.exe.  Used while tuning the staged burn policy; the final deliverable
 # is always produced by build.ps1 (clean).

@@ -1,7 +1,7 @@
-// Firelight Stage VII-gameplay single-exe game host (D3D11 + JoltPhysics 5.3.0).
+// Firelight gameplay single-exe game host (D3D11 + JoltPhysics 5.3.0).
 //
 //   Win32 input (posted WM_* messages work)
-//     -> finalgame::GameSession -> firelight::stage4::World (JoltPhysics)
+//     -> finalgame::GameSession -> firelight::world::World (JoltPhysics)
 //       15 real 3D rigid-body logs: 12 in the right-hand rack + 3 in the hearth
 //     -> D3D11 instanced log.obj PBR from the quaternion poses + rack boards
 //        + linear-HDR env / fire (legacy final-v13 anchored to the hearth logs)
@@ -13,6 +13,9 @@
 #include "final_hud.h"
 #include "backend_probe.h"
 #include "embedded_assets.h"
+#include "i18n.h"
+#include "splash_screen.h"
+#include "startup_progress.h"
 
 #include <windowsx.h>
 #include <shellapi.h>
@@ -28,6 +31,7 @@
 #include <xmmintrin.h>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -38,11 +42,16 @@ namespace fs = std::filesystem;
 using finalgame::GameSession;
 using finalgame::Hud;
 using finalgame::Phase;
+using finalgame::RefillReport;
 using Microsoft::WRL::ComPtr;
+namespace i18n = firelight::i18n;
 
 std::ofstream g_logFile;
+std::mutex g_logMutex;
+double g_entrySeconds = 0.0;
 
 void LogA(const std::string& s) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
     if (g_logFile) { g_logFile << s << "\n"; g_logFile.flush(); }
     OutputDebugStringA((s + "\n").c_str());
 }
@@ -56,7 +65,7 @@ void LogF(const char* fmt, ...) {
     LogA(buf);
 }
 
-// [stage7-portable] --diagnose echoes the same lines to stdout when a console /
+// [portable] --diagnose echoes the same lines to stdout when a console /
 // pipe is available (the exe is a GUI-subsystem binary, so stdout may be absent).
 void EchoDiagnostics(const std::string& s) {
     static HANDLE h = []() -> HANDLE {
@@ -78,7 +87,9 @@ double NowSeconds() {
     return (double)c.QuadPart / (double)freq.QuadPart;
 }
 
-// [stage4-final] D3D11 / shader compilation on this driver leaves MXCSR = 0x1FA0
+double EntryMs() { return (NowSeconds() - g_entrySeconds) * 1000.0; }
+
+// [final] D3D11 / shader compilation on this driver leaves MXCSR = 0x1FA0
 // (DAZ, denormals-are-zero) instead of the CRT default 0x1F80.  Jolt's fixed
 // step is only bit-reproducible against the native selftest when the FP
 // environment is the default one, so every physics/gameplay entry restores it.
@@ -92,15 +103,111 @@ std::string Narrow(const std::wstring& w) {
     return s;
 }
 
+std::wstring WidenUtf8(const std::string& s) {
+    if (s.empty()) return {};
+    UINT cp = CP_UTF8;
+    int n = MultiByteToWideChar(cp, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) { cp = CP_ACP; n = MultiByteToWideChar(cp, 0, s.c_str(), (int)s.size(), nullptr, 0); }
+    if (n <= 0) return {};
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(cp, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+// [i18n] Resolve and log the ONE language used for every user-facing string in
+// this process (see src/i18n.h for the precedence: --lang ru|en, then
+// FIRELIGHT_LANG=ru|en, then the Windows user UI language; --lang auto follows
+// the env override, then Windows).  Called once on the UI thread, right after
+// the command line was parsed and the log file is open, before the splash,
+// any worker thread, the renderer or the HUD is created.
+void SelectAndLogLanguage(const std::wstring& request) {
+    std::wstring envStorage;
+    const DWORD envLen = GetEnvironmentVariableW(L"FIRELIGHT_LANG", nullptr, 0);
+    if (envLen > 0) {
+        envStorage.resize((size_t)envLen);
+        const DWORD got = GetEnvironmentVariableW(L"FIRELIGHT_LANG", envStorage.data(), envLen);
+        if (got == 0 || got >= envLen) envStorage.clear();
+        else envStorage.resize((size_t)got);
+    }
+    const i18n::WindowsLanguageInfo win = i18n::DetectWindowsLanguage();
+    const i18n::Selection sel = i18n::SelectLanguage(request.c_str(), envStorage.empty() ? nullptr : envStorage.c_str(), win);
+    i18n::SetCurrent(sel.language);
+    LogA(Narrow(i18n::FormatSelectionLog(sel, win)));
+    if (sel.envInvalid) {
+        LogF("lang: ignored unsupported FIRELIGHT_LANG=\"%s\" (expected auto|ru|en)", Narrow(envStorage).c_str());
+    }
+}
+
+// [shell] COM + GDI+ are needed by the splash, the HUD and WIC.  For an
+// interactive launch they now start BEFORE the embedded-asset extraction so
+// the splash can appear before any expensive preparation.  Headless
+// --diagnose/--help/--jitter-audit paths do not construct this runtime.
+struct GraphicsRuntime {
+    bool comReady = false;
+    bool gdipReady = false;
+    ULONG_PTR gdipToken = 0;
+
+    bool Init() {
+        const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(coHr) && coHr != RPC_E_CHANGED_MODE) {
+            LogF("CoInitializeEx failed 0x%08X", (unsigned)coHr);
+            return false;
+        }
+        comReady = (coHr == S_OK || coHr == S_FALSE);
+        Gdiplus::GdiplusStartupInput input{};
+        if (Gdiplus::GdiplusStartup(&gdipToken, &input, nullptr) != Gdiplus::Ok) {
+            LogF("GdiplusStartup failed");
+            if (comReady) CoUninitialize();
+            comReady = false;
+            return false;
+        }
+        gdipReady = true;
+        return true;
+    }
+
+    ~GraphicsRuntime() {
+        if (gdipReady) Gdiplus::GdiplusShutdown(gdipToken);
+        if (comReady) CoUninitialize();
+    }
+};
+
+// Logs every milestone with a monotonic process-entry timestamp and forwards
+// the visual state to the splash.  OnProgress is called from the shader
+// compiler worker during HLSL compilation; LogF is mutex-protected and
+// SplashScreen::OnProgress marshals itself onto the UI thread.
+struct SplashProgressSink final : firelight::startup::ProgressSink {
+    SplashScreen* splash = nullptr;
+    void OnProgress(float fraction, const wchar_t* status, const wchar_t* detail) override {
+        const std::wstring s = status ? status : L"";
+        const std::wstring d = detail ? detail : L"";
+        LogF("splash: progress %5.1f%% t=%.1fms status=\"%s\" detail=\"%s\"",
+             (double)fraction * 100.0, EntryMs(), Narrow(s).c_str(), Narrow(d).c_str());
+        if (splash) splash->OnProgress(fraction, s.c_str(), d.c_str());
+    }
+};
+
+void ShowStartupError(SplashScreen* splash, const std::wstring& message) {
+    LogF("splash: startup error: %s", Narrow(message).c_str());
+    if (splash && splash->IsOpen()) {
+        splash->SetError(i18n::T(i18n::StrId::SplashErrorDefaultTitle), i18n::T(i18n::StrId::SplashErrorSplashDetail));
+        LogF("splash: error dialog shown t=%.1fms", EntryMs());
+        MessageBoxW(splash->hwnd(), message.c_str(), i18n::T(i18n::StrId::ErrorDialogTitleWithSplash),
+                    MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        LogF("splash: error dialog dismissed t=%.1fms", EntryMs());
+    } else {
+        MessageBoxW(nullptr, message.c_str(), i18n::T(i18n::StrId::ErrorDialogTitle), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+}
+
 const wchar_t* PhaseName(Phase phase) { return finalgame::PhaseNameW(phase); }
 
 struct Paths {
     fs::path projectDir;
     fs::path obj, shader, charTex, ashTex;
-    fs::path splitwoodDir;   // [stage5-splitwood] assets/splitwood/models
+    fs::path splitwoodDir;   // [splitwood] assets/splitwood/models
 };
 
-// [stage7-portable] Asset paths are now derived ONLY from the embedded asset root
+// [portable] Asset paths are now derived ONLY from the embedded asset root
 // (the verified cache directory, or FIRELIGHT_ASSET_DIR when explicitly set).
 // There is no probing next to the executable and no cwd-dependent lookup.
 Paths ResolvePaths(const std::wstring& assetRoot) {
@@ -117,13 +224,19 @@ Paths ResolvePaths(const std::wstring& assetRoot) {
 
 struct Options {
     int width = 0, height = 0;
+    // [shell] Interactive default: borderless fullscreen on the primary
+    // monitor. --windowed [WxH], --fullscreen and explicit --width/--height
+    // select the windowed test/desktop mode.  --width/--height still mean the
+    // output size for --capture (where there is no window).
+    bool fullscreen = true;
+    bool splash = true;
     fs::path f12Path;
     fs::path capturePath;
     std::string captureState = "ready";   // empty | held | flight | ready | burning | burned | refuel | rekindle
     double burnTime = 2.5;
-    bool burnTimeSet = false;             // [stage7-core] --burn-time was given explicitly
-    double refuelTime = 540.0;            // [stage7-core] --refuel-at (combustion-clock seconds)
-    // [stage6-throw] --state held/flight defaults now match scripted throw 1:
+    bool burnTimeSet = false;             // [burn] --burn-time was given explicitly
+    double refuelTime = 540.0;            // [burn] --refuel-at (combustion-clock seconds)
+    // [throw] --state held/flight defaults now match scripted throw 1:
     // sideways hold over the firebox, gentle zero-spin drop (was 0.50,0.22,14,-6).
     float aimX = 0.10f, aimZ = 0.05f, aimYaw = 96.0f, aimPitch = -8.0f;
     int flightSteps = 5;
@@ -133,10 +246,11 @@ struct Options {
     float relief = 1.0f;
     fs::path logPath;
     bool help = false;
-    bool uncapped = false;   // [stage4-perf] live only: Present(0[, ALLOW_TEARING]) instead of vsync
-    bool diagnose = false;   // [stage7-portable] report assets/backends to --log/stdout and exit (no D3D init)
-    bool forceWarp = false;  // [stage7-portable] --software-render: use the D3D11 WARP software rasterizer
-    fs::path jitterAuditPath; // [stage8-jitterfix] --jitter-audit <csv>: deterministic per-step sleep/motion audit (no D3D)
+    bool uncapped = false;   // [perf] live only: Present(0[, ALLOW_TEARING]) instead of vsync
+    bool diagnose = false;   // [portable] report assets/backends to --log/stdout and exit (no D3D init)
+    bool forceWarp = false;  // [portable] --software-render: use the D3D11 WARP software rasterizer
+    fs::path jitterAuditPath; // [jitter audit] --jitter-audit <csv>: deterministic per-step sleep/motion audit (no D3D)
+    std::wstring langRequest = L"auto";   // [i18n] --lang auto|ru|en (default auto: Windows UI language, env override)
 };
 
 bool ParseIntW(const wchar_t* t, int& out) {
@@ -145,6 +259,18 @@ bool ParseIntW(const wchar_t* t, int& out) {
     long v = std::wcstol(t, &end, 10);
     if (!end || *end != L'\0') return false;
     out = (int)v; return true;
+}
+bool ParseSizeW(const wchar_t* t, int& w, int& h) {
+    if (!t || !*t) return false;
+    const wchar_t* x = t;
+    while (*x && *x != L'x' && *x != L'X') ++x;
+    if (*x != L'x' && *x != L'X') return false;
+    std::wstring first(t, (size_t)(x - t));
+    if (first.empty() || !x[1]) return false;
+    int a = 0, b = 0;
+    if (!ParseIntW(first.c_str(), a) || !ParseIntW(x + 1, b)) return false;
+    if (a < 320 || a > 3840 || b < 240 || b > 2160) return false;
+    w = a; h = b; return true;
 }
 bool ParseFloatW(const wchar_t* t, float& out) {
     if (!t || !*t) return false;
@@ -168,10 +294,25 @@ bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
         };
         if (a == L"--width") {
             const wchar_t* v = need(L"--width"); if (!v) return false;
-            int x = 0; if (!ParseIntW(v, x) || x < 320 || x > 3840) { error = L"--width must be 320..3840"; return false; } o.width = x;
+            int x = 0; if (!ParseIntW(v, x) || x < 320 || x > 3840) { error = L"--width must be 320..3840"; return false; } o.width = x; o.fullscreen = false;
         } else if (a == L"--height") {
             const wchar_t* v = need(L"--height"); if (!v) return false;
-            int x = 0; if (!ParseIntW(v, x) || x < 240 || x > 2160) { error = L"--height must be 240..2160"; return false; } o.height = x;
+            int x = 0; if (!ParseIntW(v, x) || x < 240 || x > 2160) { error = L"--height must be 240..2160"; return false; } o.height = x; o.fullscreen = false;
+        } else if (a == L"--windowed") {
+            // --windowed [WxH]  (optional size; otherwise --width/--height or 1440x810)
+            o.fullscreen = false;
+            if (i + 1 < argc) {
+                const std::wstring next = argv[i + 1];
+                if (!next.empty() && next.rfind(L"--", 0) != 0) {
+                    int sw = 0, sh = 0;
+                    if (!ParseSizeW(next.c_str(), sw, sh)) { error = L"--windowed expects WxH, e.g. 1440x810"; return false; }
+                    ++i; o.width = sw; o.height = sh;
+                }
+            }
+        } else if (a == L"--fullscreen") {
+            o.fullscreen = true;
+        } else if (a == L"--no-splash") {
+            o.splash = false;
         } else if (a == L"--f12") {
             const wchar_t* v = need(L"--f12"); if (!v) return false; o.f12Path = v;
         } else if (a == L"--capture") {
@@ -184,7 +325,7 @@ bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
             }
             o.captureState = s;
         } else if (a == L"--burn-time") {
-            // [stage7-core] the default burn is 600 s; allow captures anywhere in one full horizon (+ refuel headroom)
+            // [burn] the default burn is 600 s; allow captures anywhere in one full horizon (+ refuel headroom)
             float x = 0; if (!num(L"--burn-time", x) || x < 0.0f || x > 1800.0f) { error = L"--burn-time must be 0..1800"; return false; } o.burnTime = x; o.burnTimeSet = true;
         } else if (a == L"--refuel-at") {
             float x = 0; if (!num(L"--refuel-at", x) || x < 1.0f || x > 1799.0f) { error = L"--refuel-at must be 1..1799"; return false; } o.refuelTime = x;
@@ -214,6 +355,13 @@ bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
             o.uncapped = true;
         } else if (a == L"--software-render") {
             o.forceWarp = true;
+        } else if (a == L"--lang") {
+            // [i18n] --lang auto (default; env override, then Windows UI language) | ru | en
+            const wchar_t* v = need(L"--lang"); if (!v) return false;
+            i18n::Lang parsedLang = i18n::Lang::En;
+            bool isAuto = true;
+            if (!i18n::ParseRequest(v, parsedLang, isAuto)) { error = L"--lang must be auto, ru or en"; return false; }
+            o.langRequest = v;
         } else if (a == L"--diagnose") {
             o.diagnose = true;
         } else if (a == L"--help" || a == L"-h" || a == L"/?") {
@@ -227,7 +375,7 @@ bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
 
 // The deterministic throw script shared by --capture and the native selftest.
 // yaw/pitch are multiples of the 8-degree arrow-key step.
-// [stage6-throw] The logs are now HELD SIDEWAYS across the firebox (yaw 96 = 12
+// [throw] The logs are now HELD SIDEWAYS across the firebox (yaw 96 = 12
 // RIGHT presses, tip along +X) and dropped gently, so they fall flat and lie
 // across the view.  The old script (yaw 176, aim z 0.16/0.22) held them along
 // the viewing axis and relied on a 6.25 rad/s yaw spin to twist them sideways;
@@ -296,7 +444,7 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
         float ax = 0, ay = 0, az = 0; s.FireAnchor(ax, ay, az);
         LogF("capture: ignite phase=%ls burnTime=%.3f flames=%zu anchor=(%.4f,%.4f,%.4f)", PhaseName(s.GetPhase()), s.BurnTime(), s.Flames().size(), ax, ay, az);
     }
-    // [stage7-core] combustion-clock helpers for the 600 s burn and its refuel states
+    // [burn] combustion-clock helpers for the 600 s burn and its refuel states
     auto logBurnState = [&](const char* what) {
         LogF("capture[%s]: burnClock=%.3f phase=%ls burning=%d consumed=%d embers=%d emberHeat=%.4f fuelEnd=%.2f meanHeat=%.4f meanBurn=%.4f flames=%zu roots=%zu",
              what, s.BurnTime(), PhaseName(s.GetPhase()), s.BurningCount(), s.ConsumedCount(), s.EmberCount(), s.EmberHeat(), s.FuelEndTime(), s.MeanHeat(), s.MeanBurn(), s.Flames().size(), s.FireRoots().size());
@@ -311,7 +459,7 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
         while (s.GetPhase() == Phase::Burning && guard++ < 60 * 1800) s.StepFixed();
         logBurnState("burned out");
         if (s.GetPhase() != Phase::BurnedOut) return false;
-        // [stage7-gameplay] --state burned --burn-time T with T beyond the paused
+        // [gameplay] --state burned --burn-time T with T beyond the paused
         // burn clock keeps stepping in BurnedOut for (T - burnClock) seconds of
         // ember cooling (e.g. 780 = 180 s after the last log was consumed, 960 =
         // 360 s).  Capture-only: the session clock/mechanics are untouched.
@@ -325,7 +473,7 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
         return s.GetPhase() == Phase::BurnedOut;
     }
     if (st == "refuel") {
-        // [stage7-core] Ten-minute mechanics demo: feed one spare from the rack at
+        // [burn] Ten-minute mechanics demo: feed one spare from the rack at
         // --refuel-at (default 540 s) into the already Burning hearth, then stop at
         // --burn-time (default 620 s: past the original 600 s deadline, still Burning).
         advanceBurningTo(o.refuelTime, 60 * 1800);
@@ -340,7 +488,7 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
         return s.GetPhase() == Phase::Burning;
     }
     if (st == "rekindle") {
-        // [stage7-core] Burn out completely, then add one spare log onto the hot
+        // [burn] Burn out completely, then add one spare log onto the hot
         // embers from BurnedOut and stop at --burn-time (default: +30 s after the bed
         // returns to Burning).  BurnTime() resumes where it stopped; it is not reset.
         { int guard = 0; while (s.GetPhase() == Phase::Burning && guard++ < 60 * 1800) s.StepFixed(); }
@@ -355,7 +503,7 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
         return s.GetPhase() == Phase::Burning;
     }
     if (st == "refuelmulti") {
-        // [stage8-burnfix] Multiple refuels at different combustion-clock times:
+        // [burn geometry] Multiple refuels at different combustion-clock times:
         // five fresh spares land on the hearth at 120/220/320/420/520 s while the
         // original batch is burning down; the capture stops at --burn-time.
         // Different aim points spread the refuels across the hearth so each one
@@ -388,13 +536,17 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
     return s.GetPhase() == Phase::Burning;
 }
 
-// [stage8-jitterfix] Deterministic burn-jitter audit (no D3D, no window).
-// Replays exactly the scripted capture burn (3 throws -> ignite -> 600 s) in the
-// SHIPPED exe and writes one CSV row per fixed 1/60 s step: stage rebuilds, wake
-// transitions, fuel-log awake/asleep counts and the largest per-step
-// translation/rotation of an awake log.  It exists as reproducible evidence that
-// the real single exe runs the staged/hysteretic collapse: the pile must sleep
-// between stage rebuilds instead of being woken every few fixed steps.
+// [jitter audit] Deterministic burn-jitter audit (no D3D, no window).
+// Replays exactly the scripted capture burn (3 throws -> ignite -> Burning until
+// the last mass-sized log is consumed) in the SHIPPED exe and writes one CSV row
+// per fixed 1/60 s step: stage rebuilds, wake transitions, fuel-log awake/asleep
+// counts and the largest per-step translation/rotation of an awake log.  It
+// exists as reproducible evidence that the real single exe runs the
+// staged/hysteretic collapse: the pile must sleep between stage rebuilds instead
+// of being woken every few fixed steps.  [mass-sized burn] the CSV also carries
+// rebuildsThisStep / wakesThisStep per timestamp so simultaneous collapse waves
+// can be counted directly; the summary/log lines carry the wave counters and
+// each log's mass, duration and consumption clock.
 int RunJitterAudit(const Options& o) {
     PhysicsFpEnv();
     GameSession s;
@@ -407,7 +559,7 @@ int RunJitterAudit(const Options& o) {
     std::ofstream csv(o.jitterAuditPath, std::ios::out | std::ios::trunc);
     if (!csv) { LogF("jitter-audit: cannot write csv"); return 4; }
     csv << "step,bt,phase,fuelAsleep,fuelAwake,rebuildsThisStep,wakesThisStep,revTotal,asleepNoContacts,maxAwakeStepDposMm,maxAwakeStepDangDeg\n";
-    struct Tr { firelight::stage4::Vec3 pos{}; firelight::stage4::Quat q{ 0, 0, 0, 1 }; bool asleep = false, usable = false; std::uint64_t rev = 0; };
+    struct Tr { firelight::world::Vec3 pos{}; firelight::world::Quat q{ 0, 0, 0, 1 }; bool asleep = false, usable = false; std::uint64_t rev = 0; };
     Tr tr[16];
     for (int id = 1; id <= 15; ++id) {
         const auto p = s.World().logPose((std::uint32_t)id);
@@ -415,20 +567,25 @@ int RunJitterAudit(const Options& o) {
         tr[id].rev = s.World().logShapeRevision((std::uint32_t)id);
     }
     long long step = 0, rebuilds = 0, wakeBursts = 0, stepsAnyAwake = 0;
+    long long multiRebuildSteps = 0, multiWakeSteps = 0;
+    int maxRebuildsInStep = 0, maxWakesInStep = 0;
     long long asleepNoContacts = 0, awakeAwayFromRebuild = 0, unattributedWakes = 0, sinceRebuild = 1000000;
     double fuelPathMm = 0.0, maxAwakeStepDpos = 0.0, maxAwakeStepDang = 0.0;
     long long lRebuilds[16] = {}, lWakes[16] = {}, lAwake[16] = {}, lAsleep[16] = {};
-    double lPath[16] = {}, lMaxD[16] = {}, lMaxA[16] = {};
-    auto angleDeg = [](const firelight::stage4::Quat& a, const firelight::stage4::Quat& b) {
+    double lPath[16] = {}, lMaxD[16] = {}, lMaxA[16] = {}, lConsumedAt[16] = {};
+    auto angleDeg = [](const firelight::world::Quat& a, const firelight::world::Quat& b) {
         double d = (double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z + (double)a.w * b.w;
         if (d < 0.0) d = -d;
         if (d > 1.0) d = 1.0;
         return (float)(2.0 * std::acos(d) * 57.29577951308232);
     };
-    while (step < 60000 && s.GetPhase() == Phase::Burning) {
+    // 60*1400: ample guard above the heaviest shipped log's mass-sized horizon
+    // (~823.6 s) plus contact-gate lag; the loop normally ends at the last
+    // log's actual consumption step.
+    while (step < 60 * 1400 && s.GetPhase() == Phase::Burning) {
         s.StepFixed();
         ++step;
-        firelight::stage4::LogPose cur[16];
+        firelight::world::LogPose cur[16];
         int reb = 0;
         std::uint64_t revTotal = 0;
         for (int id = 1; id <= 15; ++id) {
@@ -445,7 +602,8 @@ int RunJitterAudit(const Options& o) {
             const std::uint32_t uid = (std::uint32_t)id;
             const auto& tb = s.Thermal()[(size_t)(id - 1)];
             const bool fuel = tb.bornAt >= 0.0 || tb.consumed;
-            const firelight::stage4::LogPose& p = cur[id];
+            if (tb.consumed && lConsumedAt[id] == 0.0) lConsumedAt[id] = s.BurnTime();
+            const firelight::world::LogPose& p = cur[id];
             const bool usable = p.inWorld && !p.held;
             if (fuel && usable) {
                 double dMm = 0.0; float aDeg = 0.0f;
@@ -475,6 +633,10 @@ int RunJitterAudit(const Options& o) {
         }
         if (fAwake > 0) ++stepsAnyAwake;
         rebuilds += reb;
+        if (reb > 1) ++multiRebuildSteps;
+        if (wakes > 1) ++multiWakeSteps;
+        maxRebuildsInStep = std::max(maxRebuildsInStep, reb);
+        maxWakesInStep = std::max(maxWakesInStep, wakes);
         csv << step << ',' << s.BurnTime() << ',' << (int)s.GetPhase() << ',' << fAsleep << ',' << fAwake << ',' << reb << ',' << wakes << ','
             << revTotal << ',' << noC << ',' << stepMaxD << ',' << stepMaxA << '\n';
     }
@@ -483,13 +645,16 @@ int RunJitterAudit(const Options& o) {
     for (int id = 1; id <= 15; ++id) { totals += lAwake[id] + lAsleep[id]; awakeSum += lAwake[id]; asleepSum += lAsleep[id]; }
     const double awakeFrac = totals > 0 ? (double)awakeSum / (double)totals : 1.0;
     const double quiescent = step > 0 ? 1.0 - (double)stepsAnyAwake / (double)step : 0.0;
-    LogF("jitter-audit summary: settled=%d ready=%d ignited=%d phase=%ls burnClock=%.3f steps=%lld realSeconds=%.3f rebuilds=%lld wakeBursts=%lld fuelAwakeSteps=%lld fuelAsleepSteps=%lld awakeFrac=%.6f quiescent=%.6f unattributedWakes=%lld awakeAwayFromRebuild=%lld asleepNoContacts=%lld maxAwakeStepDposMm=%.5f maxAwakeStepDangDeg=%.5f fuelPathMm=%.3f",
-         (int)settled, (int)ready, (int)ignited, PhaseName(s.GetPhase()), s.BurnTime(), step, (double)step / 60.0, rebuilds, wakeBursts, awakeSum, asleepSum,
+    LogF("jitter-audit summary: settled=%d ready=%d ignited=%d phase=%ls burnClock=%.3f steps=%lld realSeconds=%.3f rebuilds=%lld wakeBursts=%lld multiRebuildSteps=%lld multiWakeSteps=%lld maxRebuildsInStep=%d maxWakesInStep=%d fuelAwakeSteps=%lld fuelAsleepSteps=%lld awakeFrac=%.6f quiescent=%.6f unattributedWakes=%lld awakeAwayFromRebuild=%lld asleepNoContacts=%lld maxAwakeStepDposMm=%.5f maxAwakeStepDangDeg=%.5f fuelPathMm=%.3f",
+         (int)settled, (int)ready, (int)ignited, PhaseName(s.GetPhase()), s.BurnTime(), step, (double)step / 60.0, rebuilds, wakeBursts,
+         multiRebuildSteps, multiWakeSteps, maxRebuildsInStep, maxWakesInStep, awakeSum, asleepSum,
          awakeFrac, quiescent, unattributedWakes, awakeAwayFromRebuild, asleepNoContacts, maxAwakeStepDpos, maxAwakeStepDang, fuelPathMm);
     for (int id = 1; id <= 15; ++id) {
         if (lAwake[id] + lAsleep[id] == 0) continue;
-        LogF("jitter-audit log: id=%d rebuilds=%lld wakeBursts=%lld awakeSteps=%lld asleepSteps=%lld pathMm=%.4f maxAwakeStepDposMm=%.5f maxAwakeStepDangDeg=%.5f stageEnd=%d",
-             id, lRebuilds[id], lWakes[id], lAwake[id], lAsleep[id], lPath[id], lMaxD[id], lMaxA[id], s.World().logBurnStage((std::uint32_t)id));
+        const auto& tb = s.Thermal()[(size_t)(id - 1)];
+        LogF("jitter-audit log: id=%d rebuilds=%lld wakeBursts=%lld awakeSteps=%lld asleepSteps=%lld pathMm=%.4f maxAwakeStepDposMm=%.5f maxAwakeStepDangDeg=%.5f burnLevelEnd=%d burnMassKg=%.6f burnDurationSec=%.4f consumedAtSec=%.4f",
+             id, lRebuilds[id], lWakes[id], lAwake[id], lAsleep[id], lPath[id], lMaxD[id], lMaxA[id], s.World().logBurnStage((std::uint32_t)id),
+             tb.burnMassKg, tb.burnDuration, lConsumedAt[id]);
     }
     return (ignited && s.GetPhase() == Phase::BurnedOut) ? 0 : 3;
 }
@@ -561,7 +726,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
         LogF("fp env restored for physics: mxcsr=0x%04X", (unsigned)_mm_getcsr());
         float crx = 1, cry = 0, crz = 0; r.cameraRight(crx, cry, crz);
         float ex = 0, ey = 0, ez = 0; r.cameraEye(ex, ey, ez);
-        LogF("camera(stage4): eye=(%.4f,%.4f,%.4f) right=(%.5f,%.3f,%.5f) holdPlaneY=%.3f", ex, ey, ez, crx, cry, crz, finalgame::kHoldPlaneY);
+        LogF("camera(world): eye=(%.4f,%.4f,%.4f) right=(%.5f,%.3f,%.5f) holdPlaneY=%.3f", ex, ey, ez, crx, cry, crz, finalgame::kHoldPlaneY);
         GameSession session;
         session.SetSeed(o.seed);
         session.SetCameraRight(crx, cry, crz);
@@ -573,7 +738,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
                  p.id, p.position.x, p.position.y, p.position.z, p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w,
                  p.linearVelocity.x, p.linearVelocity.y, p.linearVelocity.z, (int)p.held, (int)p.inWorld, (int)p.sleeping);
         }
-        // [stage7-core] full per-log combustion state (original batch, refueled logs, ash)
+        // [burn] full per-log combustion state (original batch, refueled logs, ash)
         for (int id = 1; id <= 15; ++id) {
             const auto& tb = session.Thermal()[(size_t)(id - 1)];
             if (tb.bornAt < 0.0 && !tb.consumed && tb.heat <= 0.0) continue;
@@ -581,18 +746,18 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
                  id, tb.heat, tb.burn, tb.total, tb.nsrc, (int)session.IsBurningMember((std::uint32_t)id), (int)tb.consumed, tb.emberHeat, tb.burnClock, tb.age,
                  tb.bornAt < 0.0 ? -1.0 : tb.bornAt, tb.ashAge);
         }
-        // [stage8-burnfix] burn-deformation telemetry: the applied shrink that
+        // [burn geometry] burn-deformation telemetry: the applied shrink that
         // BOTH the Jolt convex hull and the rendered mesh use, the remaining
         // hull mass/volume and the tight world-space collider bounds.
         for (int id = 1; id <= 15; ++id) {
-            const firelight::stage4::LogPose p = session.World().logPose((std::uint32_t)id);
+            const firelight::world::LogPose p = session.World().logPose((std::uint32_t)id);
             if (p.burnDeform <= 0.0f && p.axialScale >= 0.99999f && p.radialScale >= 0.99999f) continue;
-            firelight::stage4::Vec3 mn{}, mx{};
+            firelight::world::Vec3 mn{}, mx{};
             const bool ok = session.World().logColliderBounds((std::uint32_t)id, mn, mx);
             LogF("  deform id=%d appliedBurn=%.4f axial=%.5f radial=%.5f mass=%.5f volume=%.6f boundsOk=%d min=(%.4f,%.4f,%.4f) max=(%.4f,%.4f,%.4f)",
                  id, p.burnDeform, p.axialScale, p.radialScale, p.mass, p.volume, (int)ok, mn.x, mn.y, mn.z, mx.x, mx.y, mx.z);
         }
-        // [stage8-burnfix] per-log support contacts of every non-pristine log:
+        // [burn geometry] per-log support contacts of every non-pristine log:
         // real Jolt patches (world metres) with the partner body id.
         for (int id = 1; id <= 15; ++id) {
             const auto& tb = session.Thermal()[(size_t)(id - 1)];
@@ -612,7 +777,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
             r.projectWorldToLogical(f.x, f.y, f.z, lx, ly);
             LogF("  flame[%d] pos=(%.4f,%.4f,%.4f) vel=(%.3f,%.3f,%.3f) age=%.3f/%.3f halfW=%.4f height=%.4f -> logical=(%.1f,%.1f)", j, f.x, f.y, f.z, f.vx, f.vy, f.vz, f.age, f.life, f.halfWidth, f.height, lx, ly);
         }
-        // [stage4-contactfire] dump the contact-rooted flame tongues: every foot is a real Jolt contact
+        // [contact fire] dump the contact-rooted flame tongues: every foot is a real Jolt contact
         {
             const auto& roots = session.FireRoots();
             LogF("  fireroots total=%zu patches=%d candidates=%d", roots.size(), session.FireRootPatchCount(), session.FireRootCandCount());
@@ -647,7 +812,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
 // -----------------------------------------------------------------------------
 // Live window
 // -----------------------------------------------------------------------------
-constexpr wchar_t kWindowClass[] = L"FirelightStage7Gameplay_Game";
+constexpr wchar_t kWindowClass[] = L"FirelightV02Game";
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 16;
 
@@ -667,6 +832,11 @@ struct App {
     int dibW = 0, dibH = 0;
 
     int clientW = 1440, clientH = 810;
+    // [shell] display mode: borderless fullscreen by default; F11 or
+    // Alt+Enter toggles back to this saved windowed client size/rect.
+    bool fullscreen = true;
+    int windowedClientW = 1440, windowedClientH = 810;
+    RECT windowedRect{ 80, 60, 1520, 900 };
     double lastTick = 0.0;
     double startedAt = 0.0;
     bool haveFrame = false;
@@ -680,22 +850,28 @@ struct App {
     // mouse-move log throttle
     double lastMoveLog = 0.0;
     float loggedAimX = 0.0f, loggedAimZ = 0.0f;
+    // [gameplay] point-select hover state (logical canvas coords of the last mouse message)
+    float mouseLx = 0.0f, mouseLy = 0.0f;
+    bool mouseInside = false;
+    double lastMouseMoveAt = 0.0;   // time of the last WM_MOUSEMOVE message
+    std::uint32_t loggedHover = 0;
+    bool rackFocus = false;         // live: pointer reached for the rack while the hero framing was active
 
-    // [stage4-perf] CPU/GPU profiling accumulators (FIRELIGHT_PROFILE=1 only; microseconds).
+    // [perf] CPU/GPU profiling accumulators (FIRELIGHT_PROFILE=1 only; microseconds).
     bool profile = false;
     double pfRenderUs = 0.0, pfHudUs = 0.0, pfPostUs = 0.0, pfDibUs = 0.0;
     double pfAdvanceUs = 0.0, pfTimerUs = 0.0, pfPaintUs = 0.0, pfPaintMaxUs = 0.0;
     double pfGpuUs[7] = {};
     int pfFrames = 0, pfPaintCount = 0;
 
-    // [stage4-perf] Live presentation state: flip-model swap chain + cached GDI+ HUD layer.
+    // [perf] Live presentation state: flip-model swap chain + cached GDI+ HUD layer.
     bool live = false;
     std::vector<uint8_t> hudLayer;          // base layer: wordmark/status/rack caption/hint strip
     std::vector<uint8_t> hudOverlayLayer;   // held-log overlay layer (below the base layer)
     std::string hudKey;                     // base values the cached base layer was drawn for
     std::string hudOverlayKey;              // held pose/aim values the overlay layer was drawn for
     bool hudOverlayActive = false;          // overlay layer currently holds a held-log drawing
-    double lastHudRedrawTime = 0.0;     // [stage4-perf] burning HUD refresh throttle (10 Hz)
+    double lastHudRedrawTime = 0.0;     // [perf] burning HUD refresh throttle (10 Hz)
     // live-only profiling accumulators
     double pfGdiUs = 0.0, pfGdiMaxUs = 0.0, pfSubmitUs = 0.0, pfPresentUs = 0.0, pfLoopUs = 0.0;
     double pfLiveGpuMs[7] = {};
@@ -717,18 +893,14 @@ bool ComputeRackRect(App* a) {
     if (x1 > x0 && y1 > y0) { a->rackRect[0] = x0; a->rackRect[1] = y0; a->rackRect[2] = x1; a->rackRect[3] = y1; return true; }
     return false;
 }
-bool InsideRack(const App* a, float lx, float ly) {
-    return lx >= a->rackRect[0] && lx <= a->rackRect[2] && ly >= a->rackRect[1] && ly <= a->rackRect[3];
-}
-
 void RefreshTitle(App* a) {
     const GameSession& s = *a->session;
     float ax = 0, az = 0; s.AimPoint(ax, az);
     float yaw = 0, pitch = 0; s.AimAngles(yaw, pitch);
     float jit = s.IsHolding() ? s.World().heldJitterYaw(s.HoldId()) * 57.29578f : 0.0f;
     wchar_t buf[768] = {};
-    swprintf_s(buf, L"FirelightStage9 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
-               s.PlacedCount(), s.PlacedSettledCount(), s.AsleepCount(), PhaseName(s.GetPhase()), s.HoldId(), ax, az,
+    swprintf_s(buf, L"Firelight v0.2 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | hover=%u | rack=%d | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
+               s.FreshPlacedCount(), s.FreshPlacedSettledCount(), s.AsleepCount(), PhaseName(s.GetPhase()), s.HoldId(), s.HoverId(), s.RackRemainingCount(), ax, az,
                (int)std::lround(yaw), (int)std::lround(pitch), (int)std::lround(jit), s.BurnTime(), s.BurningCount(), s.ConsumedCount(), s.FuelEndTime(), s.EmberHeat());
     if (wcscmp(a->lastTitle, buf) != 0) {
         wcscpy_s(a->lastTitle, buf);
@@ -811,7 +983,7 @@ void SaveInteractiveScreenshot(App* a) {
         LogF("F12 saved: %s (%dx%d, %zu bytes) frames=%lld", path.string().c_str(), a->dibW, a->dibH, bytes.size(), a->frames);
         LogSessionState(s, "F12 state");
         for (const auto& p : s.World().allPoses()) {
-            // [stage6-throw] angVel appended AFTER sleeping so the existing
+            // [throw] angVel appended AFTER sleeping so the existing
             // live-e2e pose regex (вЂ¦ vel=(вЂ¦) held=вЂ¦ sleeping=вЂ¦) still matches.
             LogF("  F12 pose id=%2u pos=(%.4f,%.4f,%.4f) quat=(%.5f,%.5f,%.5f,%.5f) vel=(%.3f,%.3f,%.3f) held=%d inWorld=%d sleeping=%d angVel=(%.3f,%.3f,%.3f)",
                  p.id, p.position.x, p.position.y, p.position.z, p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w,
@@ -839,16 +1011,87 @@ void ClientToLogical(const App* a, int px, int py, float& lx, float& ly) {
     ly = ((float)py - oy) / scale;
 }
 
-void DoPick(App* a) {
+// [gameplay] Point-select helper: the pointer ray was already resolved to a
+// specific spare id by GameSession::TryPickAtRay.  Logs keep the historical
+// "pick: id=.." prefix so existing tools/tests can still parse them.
+void DoPickId(App* a, std::uint32_t id, const char* how, float dist) {
     PhysicsFpEnv();
     GameSession& s = *a->session;
-    if (!s.TryPickDefault()) { LogF("pick: refused phase=%ls held=%u error=%s", PhaseName(s.GetPhase()), s.HoldId(), s.World().lastError().c_str()); return; }
-    const uint32_t id = s.HoldId();
-    const auto p = s.World().logPose(id);
-    LogF("pick: id=%u jitterYaw=%.5f deg (serial=%llu) pose=(%.4f,%.4f,%.4f) quat=(%.5f,%.5f,%.5f,%.5f) inWorld=%d", id,
-         s.World().heldJitterYaw(id) * 57.29578f, (unsigned long long)s.World().pickupSerial(), p.position.x, p.position.y, p.position.z,
-         p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w, (int)p.inWorld);
+    if (!s.TryPickSpare(id)) {
+        LogF("pick: refused how=%s id=%u phase=%ls held=%u error=%s", how, id, PhaseName(s.GetPhase()), s.HoldId(), s.World().lastError().c_str());
+        return;
+    }
+    const uint32_t pickedId = s.HoldId();
+    const auto p = s.World().logPose(pickedId);
+    LogF("pick: id=%u jitterYaw=%.5f deg (serial=%llu) pose=(%.4f,%.4f,%.4f) quat=(%.5f,%.5f,%.5f,%.5f) inWorld=%d how=%s rayDist=%.4f", pickedId,
+         s.World().heldJitterYaw(pickedId) * 57.29578f, (unsigned long long)s.World().pickupSerial(), p.position.x, p.position.y, p.position.z,
+         p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w, (int)p.inWorld, how, dist);
     LogSessionState(s, "after pick");
+}
+
+// Cast the mouse ray (logical canvas pixel) through the CURRENT camera and
+// store/refresh the hovered spare.  Logs only when the hovered id changes.
+void UpdateHover(App* a) {
+    GameSession& s = *a->session;
+    std::uint32_t hit = 0;
+    float dist = 0.0f;
+    if (!s.IsHolding() && a->mouseInside && a->renderer) {
+        float ox = 0, oy = 0, oz = 0, fx = 0, fy = 0, fz = 0;
+        if (a->renderer->screenToWorldRay(a->mouseLx, a->mouseLy, ox, oy, oz, fx, fy, fz)) {
+            const firelight::world::Vec3 origin{ ox, oy, oz };
+            const firelight::world::Vec3 ray{ fx - ox, fy - oy, fz - oz };
+            hit = s.SpareAtRay(origin, ray, &dist);
+        }
+    }
+    s.SetHoverId(hit);
+    const std::uint32_t now = s.HoverId();
+    if (now != a->loggedHover) {
+        a->loggedHover = now;
+        if (now != 0) LogF("hover: spare id=%u logical=(%.1f,%.1f) rayDist=%.4f phase=%ls held=%u", now, a->mouseLx, a->mouseLy, dist, PhaseName(s.GetPhase()), s.HoldId());
+        else LogF("hover: none logical=(%.1f,%.1f) phase=%ls held=%u", a->mouseLx, a->mouseLy, PhaseName(s.GetPhase()), s.HoldId());
+    }
+}
+
+// [gameplay] Live framing for point-select: during Burning/BurnedOut the
+// fire-hero close-up is the default presentation (the rack is cropped to its
+// right-edge sliver).  Reaching for the rack with the pointer focuses it: the
+// live view zooms out to the wide framing so EVERY spare hull can be pointed
+// at; moving back toward the hearth (or picking a log) returns to the hero
+// view.  Offscreen --capture / F12 keep the session-driven framing unchanged.
+int EffectiveViewMode(const App* a) {
+    const GameSession& s = *a->session;
+    const bool hero = (s.GetPhase() == Phase::Burning || s.GetPhase() == Phase::BurnedOut) && !s.IsHolding();
+    return (hero && !a->rackFocus) ? 1 : 0;
+}
+void UpdateRackFocus(App* a) {
+    const GameSession& s = *a->session;
+    const Phase ph = s.GetPhase();
+    bool focus = false;
+    if ((ph == Phase::Burning || ph == Phase::BurnedOut) && !s.IsHolding() && a->mouseInside) {
+        // [gameplay] Reaching for the rack during the hero close-up must be
+        // reliable, not a hit-test on the exact few-pixel sliver that happens
+        // to remain visible.  Enter rack-focus from the whole right-edge band
+        // (any pointer path toward the rack crosses it), then use a wider
+        // hysteresis zone while the wide framing is active so every spare
+        // can be aimed at without the view flipping back to hero.  Moving
+        // back toward the hearth, holding a log, leaving the window or the
+        // phase ending resets the focus.
+        if (a->rackFocus) {
+            // Wide-framing rack zone: the rack spans logical x ~1000..1430, so
+            // keep the wide view across the firebox right side while aiming.
+            focus = a->mouseLx >= 880.0f && a->mouseLx <= 1600.0f && a->mouseLy >= 100.0f && a->mouseLy <= 850.0f;
+        } else {
+            // Hero framing: generous right-edge trigger (the visible sliver is
+            // inside it; so is the whole path from the fire toward the rack).
+            focus = a->mouseLx >= 980.0f && a->mouseLx <= 1600.0f && a->mouseLy >= 150.0f && a->mouseLy <= 820.0f;
+        }
+    }
+    a->rackFocus = focus;
+}
+void RefreshHoverForCurrentCamera(App* a) {
+    UpdateRackFocus(a);
+    if (a->renderer) a->renderer->prepareCameraForFrame(EffectiveViewMode(a));
+    UpdateHover(a);
 }
 
 void DoRelease(App* a, bool throwIt, const char* how) {
@@ -867,13 +1110,23 @@ void HandleLeftClick(App* a, float lx, float ly) {
     GameSession& s = *a->session;
     const Phase phase = s.GetPhase();
     if (s.IsHolding()) { DoRelease(a, true, "click"); return; }
-    // [stage7-core] The rack is pickable in EVERY phase: before ignition as
-    // before, and also during Burning / BurnedOut to refuel or rekindle.
-    // rackRect is refreshed after every rendered frame for the active camera
-    // (wide framing, or the hero close-up whose right edge shows the rack).
-    if (InsideRack(a, lx, ly)) {
-        DoPick(a);
-        return;
+    // [gameplay] Point-select: the click is resolved by casting the mouse
+    // ray through the active camera (wide framing, or the hero close-up while
+    // Burning/BurnedOut) against the LIVE convex hull of every pickable spare;
+    // the nearest hit is the piece the player pointed at.  Works in EVERY phase.
+    {
+        float ox = 0, oy = 0, oz = 0, fx = 0, fy = 0, fz = 0;
+        float dist = 0.0f;
+        std::uint32_t id = 0;
+        if (a->renderer && a->renderer->screenToWorldRay(lx, ly, ox, oy, oz, fx, fy, fz)) {
+            // resolve the pointed piece first; DoPickId() performs the actual pickup
+            id = s.SpareAtRay(firelight::world::Vec3{ ox, oy, oz }, firelight::world::Vec3{ fx - ox, fy - oy, fz - oz }, &dist);
+        }
+        if (id != 0) {
+            DoPickId(a, id, "point", dist);
+            return;
+        }
+        LogF("click: no spare rack hull under pointer logical=(%.1f,%.1f) phase=%ls held=%u", lx, ly, PhaseName(phase), s.HoldId());
     }
     if (phase == Phase::ReadyToIgnite) {
         if (s.TryIgnite()) {
@@ -883,7 +1136,7 @@ void HandleLeftClick(App* a, float lx, float ly) {
         }
         return;
     }
-    LogF("click: ignored at logical=(%.1f,%.1f) phase=%ls (rack rect %.0f,%.0f..%.0f,%.0f)", lx, ly, PhaseName(phase), a->rackRect[0], a->rackRect[1], a->rackRect[2], a->rackRect[3]);
+    LogF("click: ignored at logical=(%.1f,%.1f) phase=%ls", lx, ly, PhaseName(phase));
 }
 
 void UpdateCursorForPosition(App* a, HWND hwnd) {
@@ -894,14 +1147,19 @@ void UpdateCursorForPosition(App* a, HWND hwnd) {
     ClientToLogical(a, (int)p.x, (int)p.y, lx, ly);
     const GameSession& s = *a->session;
     if (s.IsHolding()) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return; }
-    if (InsideRack(a, lx, ly)) {     // [stage7-core] rack pickable in every phase
-        SetCursor(LoadCursorW(nullptr, IDC_HAND));
-        return;
+    // [gameplay] hand cursor only over a real pickable spare hull
+    if (a->renderer) {
+        float ox = 0, oy = 0, oz = 0, fx = 0, fy = 0, fz = 0;
+        if (a->renderer->screenToWorldRay(lx, ly, ox, oy, oz, fx, fy, fz) &&
+            s.SpareAtRay(firelight::world::Vec3{ ox, oy, oz }, firelight::world::Vec3{ fx - ox, fy - oy, fz - oz }) != 0) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            return;
+        }
     }
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
 }
 
-// [stage7-portable] Real-time catch-up for slow renderers (WARP software rasterizer).
+// [portable] Real-time catch-up for slow renderers (WARP software rasterizer).
 // GameSession::Advance clamps a single call to kMaxFrameDt = 0.05 s, so below 20 fps
 // the burn clock and rigid-body settling would run in slow motion.  Split a slow
 // frame into <= 0.05 s calls (hard cap 2.0 s of simulation per rendered frame, which
@@ -925,7 +1183,7 @@ void OnTimer(App* a) {
     float dt = (float)(now - a->lastTick);
     a->lastTick = now;
     if (!(dt >= 0.0f)) dt = 0.0f;
-    if (dt > 2.0f) dt = 2.0f;   // [stage7-portable] slow-renderer catch-up cap
+    if (dt > 2.0f) dt = 2.0f;   // [portable] slow-renderer catch-up cap
     const double tAdv0 = NowSeconds();
     AdvanceSessionRealtime(*a->session, (double)dt);
     const double tAdv1 = NowSeconds();
@@ -934,7 +1192,7 @@ void OnTimer(App* a) {
         LogSessionState(*a->session, "phase change");
     }
     RenderFrame(a);
-    ComputeRackRect(a);      // [stage7-core] keep the rack hit-rect in sync with the active camera (wide / hero / wide-while-holding)
+    ComputeRackRect(a);      // [burn] keep the rack hit-rect in sync with the active camera (wide / hero / wide-while-holding)
     RefreshTitle(a);
     InvalidateRect(a->hwnd, nullptr, FALSE);
     const double tTimer1 = NowSeconds();
@@ -965,7 +1223,7 @@ void OnTimer(App* a) {
 }
 
 // =============================================================================
-// [stage4-perf] Live presentation: flip-model Present + cached GDI+ HUD layer.
+// [perf] Live presentation: flip-model Present + cached GDI+ HUD layer.
 // The offscreen capture/F12 composition above (RenderAndCompose) is untouched.
 // =============================================================================
 
@@ -975,21 +1233,36 @@ std::string HudBaseKey(const GameSession& s) {
     char buf[384];
     const long heatPct = std::lround((double)s.MeanHeat() * 100.0);
     const long burnQ = std::lround((double)std::clamp(s.MeanBurn(), 0.0f, 1.0f) * 4096.0);
-    // [stage7-core] every value Hud::DrawBase prints (combustion clock, projected
+    // [burn] every value Hud::DrawBase prints (combustion clock, projected
     // fuel end, ember warmth, consumed count) is part of the cache key.
-    int n = snprintf(buf, sizeof(buf), "p%d|pl%d|st%d|h%d|id%u|sl%d|br%d|bt%.1f|heat%ld|bq%ld|end%.1f|em%ld|warm%d|cn%d",
+    int n = snprintf(buf, sizeof(buf), "p%d|pl%d|st%d|h%d|id%u|sl%d|br%d|bt%.1f|heat%ld|bq%ld|end%.1f|em%ld|warm%d|cn%d|rack%d|fbox%d",
                      (int)s.GetPhase(), s.PlacedCount(), s.PlacedSettledCount(), s.IsHolding() ? 1 : 0, s.HoldId(), s.AsleepCount(), s.BurningCount(),
-                     (double)s.BurnTime(), heatPct, burnQ, s.FuelEndTime(), std::lround((double)s.EmberHeat() * 100.0), s.EmbersWarm() ? 1 : 0, s.ConsumedCount());
+                     (double)s.BurnTime(), heatPct, burnQ, s.FuelEndTime(), std::lround((double)s.EmberHeat() * 100.0), s.EmbersWarm() ? 1 : 0, s.ConsumedCount(),
+                     s.RackRemainingCount(), s.FireboxLogCount());
     return std::string(buf, n > 0 ? (size_t)n : 0);
 }
 
-// Input-driven held-log overlay (projected axis, ticks, drop line, tag).  Only
-// evaluated while holding; an empty key means "no overlay".
+// Input-driven overlay key: the held-log marker (projected axis, ticks, drop
+// line, tag) while holding, or the point-select hover hint for the spare hull
+// under the pointer.  An empty key means "no overlay".
 std::string HudOverlayKey(const GameSession& s, const FinalRenderer& r) {
-    if (!s.IsHolding()) return std::string();
+    if (!s.IsHolding()) {
+        const std::uint32_t hoverId = s.HoverId();
+        if (hoverId == 0) return std::string();
+        const firelight::world::LogPose hp = s.World().logPose(hoverId);
+        const firelight::world::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
+        const float hs = std::max(0.02f, (float)hp.halfLength * hp.axialScale * 0.90f);
+        float pax = 0, pay = 0, pbx = 0, pby = 0;
+        const int okA = r.projectWorldToLogical(hp.position.x - axis.x * hs, hp.position.y - axis.y * hs, hp.position.z - axis.z * hs, pax, pay) ? 1 : 0;
+        const int okB = r.projectWorldToLogical(hp.position.x + axis.x * hs, hp.position.y + axis.y * hs, hp.position.z + axis.z * hs, pbx, pby) ? 1 : 0;
+        char hbuf[192];
+        int n = snprintf(hbuf, sizeof(hbuf), "hover%u,%d%d,%ld,%ld,%ld,%ld", hoverId, okA, okB,
+                         std::lround(pax * 64.0f), std::lround(pay * 64.0f), std::lround(pbx * 64.0f), std::lround(pby * 64.0f));
+        return std::string(hbuf, n > 0 ? (size_t)n : 0);
+    }
     char buf[512];
-    const firelight::stage4::LogPose hp = s.World().logPose(s.HoldId());
-    const firelight::stage4::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
+    const firelight::world::LogPose hp = s.World().logPose(s.HoldId());
+    const firelight::world::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
     const float ex = 0.5f * (float)hp.halfLength + 0.02f;
     float pax = 0, pay = 0, pbx = 0, pby = 0, pcx = 0, pcy = 0, pfx = 0, pfy = 0, aimX = 0.0f, aimZ = 0.0f;
     s.AimPoint(aimX, aimZ);
@@ -1030,13 +1303,14 @@ bool RenderLiveFrame(App* a) {
         GameRenderState rs;
         rs.exposure = a->opt.exposure; rs.ember = a->opt.ember; rs.relief = a->opt.relief;
         a->session->BuildRenderState(rs);
+        if (a->rackFocus && rs.viewMode == 1) rs.viewMode = 0;   // [gameplay] rack-focus wide framing
         const size_t need = (size_t)r.width() * (size_t)r.height() * 4u;
         bool overlayChanged = false, baseChanged = false;
         const double tg0 = NowSeconds();
         // ---- held-log overlay layer (drawn first, below the base layer) ----
         // Repainted only while holding and only when the projected pose/aim/tag changed;
         // cleared once after the log is released (or after a resize).
-        if (a->session->IsHolding()) {
+        if (a->session->IsHolding() || a->session->HoverId() != 0) {
             const std::string okey = HudOverlayKey(*a->session, r);
             if (!a->hudOverlayActive || a->hudOverlayLayer.size() != need || okey != a->hudOverlayKey) {
                 RenderHudLayerImpl(*a->hud, *a->session, r, a->hudOverlayLayer, false);
@@ -1086,13 +1360,15 @@ bool RenderLiveFrame(App* a) {
     }
 }
 
+void ActivateAppWindow(App* a, const char* why);   // [shell] defined with the display helpers below
+
 void TickLive(App* a) {
     PhysicsFpEnv();
     const double t0 = NowSeconds();
     float dt = (float)(t0 - a->lastTick);
     a->lastTick = t0;
     if (!(dt >= 0.0f)) dt = 0.0f;
-    if (dt > 2.0f) dt = 2.0f;   // [stage7-portable] slow-renderer catch-up cap
+    if (dt > 2.0f) dt = 2.0f;   // [portable] slow-renderer catch-up cap
     const double tA0 = NowSeconds();
     AdvanceSessionRealtime(*a->session, (double)dt);
     const double tA1 = NowSeconds();
@@ -1100,9 +1376,29 @@ void TickLive(App* a) {
         a->lastPhase = a->session->GetPhase();
         LogSessionState(*a->session, "phase change");
     }
+    // [gameplay] refresh the hovered spare from the last mouse position
+    // (camera matrices of the last presented frame; corrected next tick).
+    // Posted/injected WM_MOUSEMOVE messages do not move the physical cursor,
+    // so only fall back to the real-cursor-outside check after a grace period
+    // without any mouse message (0.75 s).  This keeps synthetic pointer sweeps
+    // responsive while still clearing hover/rack-focus when a real pointer
+    // leaves the window.  A pointer that rests still inside keeps its hover.
+    if (a->mouseInside && NowSeconds() - a->lastMouseMoveAt > 0.75) {
+        POINT p{};
+        if (GetCursorPos(&p) && ScreenToClient(a->hwnd, &p)) {
+            RECT rc{};
+            GetClientRect(a->hwnd, &rc);
+            if (!PtInRect(&rc, p)) {
+                a->mouseInside = false;
+                a->rackFocus = false;     // reset rack-focus when the pointer leaves
+            }
+        }
+    }
+    RefreshHoverForCurrentCamera(a);
     const double tR0 = NowSeconds();
     const bool rendered = RenderLiveFrame(a);
-    ComputeRackRect(a);      // [stage7-core] rack hit-rect must follow the camera actually just presented
+    if (rendered && a->frames == 1) ActivateAppWindow(a, "first-frame");   // [shell] settle focus after the first presented frame
+    ComputeRackRect(a);      // [burn] rack hit-rect must follow the camera actually just presented
     const double tR1 = NowSeconds();
     RefreshTitle(a);
     ++a->fpsWindowFrames;
@@ -1135,8 +1431,117 @@ void TickLive(App* a) {
         a->fpsWindowStart = now;
         a->fpsWindowFrames = 0;
         LogF("heartbeat: t=%.2fs frames=%lld fps=%.1f", now - a->startedAt, a->frames, a->fps);
-        LogSessionState(*a->session, "heartbeat");
+    LogSessionState(*a->session, "heartbeat");
     }
+}
+
+void LogDisplayState(const char* event, const App* a) {
+    if (!a || !a->hwnd) return;
+    RECT wr{}, cr{};
+    GetWindowRect(a->hwnd, &wr);
+    GetClientRect(a->hwnd, &cr);
+    const LONG_PTR style = GetWindowLongPtrW(a->hwnd, GWL_STYLE);
+    const LONG_PTR ex = GetWindowLongPtrW(a->hwnd, GWL_EXSTYLE);
+    LogF("display: %s mode=%s fullscreen=%d client=%ldx%ld window=(%ld,%ld)-(%ld,%ld) style=0x%08llX popup=%d caption=%d thickframe=%d topmost=%d foreground=%d t=%.1fms",
+         event, a->fullscreen ? "fullscreen-borderless" : "windowed", (int)a->fullscreen,
+         (long)cr.right, (long)cr.bottom, (long)wr.left, (long)wr.top, (long)wr.right, (long)wr.bottom,
+         (unsigned long long)style, (int)((style & WS_POPUP) != 0), (int)((style & WS_CAPTION) == WS_CAPTION),
+         (int)((style & WS_THICKFRAME) != 0), (int)((ex & WS_EX_TOPMOST) != 0),
+         (int)(GetForegroundWindow() == a->hwnd), EntryMs());
+}
+
+// [shell] Foreground handoff from the topmost splash to the game window.  A
+// plain SetForegroundWindow from a process that has just lost its last visible
+// window is commonly refused by the Windows foreground lock.  The calling
+// thread owns the splash, so it can (a) explicitly allow the handoff while
+// still foreground, (b) attach to the current foreground thread's input queue
+// for the duration of the call, and (c) bring the shown game window to the top
+// and give it keyboard focus.  Called right after the splash is closed, from a
+// posted startup message, and once after the first presented live frame.
+void ActivateAppWindow(App* a, const char* why) {
+    if (!a || !a->hwnd || !IsWindow(a->hwnd)) return;
+    HWND hwnd = a->hwnd;
+    const DWORD selfThread = GetCurrentThreadId();
+    HWND fgBefore = GetForegroundWindow();
+    if (fgBefore == hwnd) {
+        // Already foreground: just make sure keyboard focus is inside it.
+        if (GetFocus() == nullptr) SetFocus(hwnd);
+        LogF("focus: %s foreground=1 hwnd=%p fg=%p already=1", why, (void*)hwnd, (void*)fgBefore);
+        return;
+    }
+    const DWORD fgThread = fgBefore ? GetWindowThreadProcessId(fgBefore, nullptr) : 0;
+    const bool attached = fgThread != 0 && fgThread != selfThread && AttachThreadInput(fgThread, selfThread, TRUE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    SetFocus(hwnd);
+    // Windows foreground lock: a freshly launched process may be refused even
+    // after AllowSetForegroundWindow if it no longer owns the foreground (the
+    // splash was its last visible window).  Two standard fallbacks:
+    //  1) a synthetic ALT key event marks this process as the last input
+    //     source, which unlocks SetForegroundWindow;
+    //  2) a momentary TOPMOST -> NOTOPMOST flip raises and activates the
+    //     window, after which the normal z-order and topmost=0 state are kept.
+    if (GetForegroundWindow() != hwnd) {
+        keybd_event(VK_MENU, 0, 0, 0);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        SetActiveWindow(hwnd);
+        SetFocus(hwnd);
+    }
+    if (GetForegroundWindow() != hwnd) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetActiveWindow(hwnd);
+        SetFocus(hwnd);
+        if (GetForegroundWindow() != hwnd) SwitchToThisWindow(hwnd, TRUE);
+    }
+    if (attached) AttachThreadInput(fgThread, selfThread, FALSE);
+    HWND fgAfter = GetForegroundWindow();
+    const bool active = fgAfter == hwnd;
+    LogF("focus: %s foreground=%d hwnd=%p fg=%p topmost=%d", why, (int)active, (void*)hwnd, (void*)fgAfter,
+         (int)((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0));
+}
+
+// F11 / Alt+Enter: flip between borderless fullscreen on the current monitor
+// and the saved WS_OVERLAPPEDWINDOW rectangle.  No title-bar controls are
+// needed for the default mode; Esc always exits and F11/Alt+Enter gets back
+// to a normal desktop window.
+void ToggleBorderlessFullscreen(App* a) {
+    if (!a || !a->hwnd) return;
+    HWND hwnd = a->hwnd;
+    if (a->fullscreen) {
+        LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        style &= ~(LONG_PTR)(WS_POPUP | WS_CHILD);
+        style |= WS_OVERLAPPEDWINDOW;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        RECT wr = a->windowedRect;
+        a->fullscreen = false;
+        SetWindowPos(hwnd, HWND_TOP, wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top,
+                     SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    } else {
+        RECT current{};
+        if (GetWindowRect(hwnd, &current)) a->windowedRect = current;
+        HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        RECT target{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        if (mon && GetMonitorInfoW(mon, &mi)) target = mi.rcMonitor;
+        LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        style &= ~(LONG_PTR)(WS_OVERLAPPEDWINDOW | WS_CHILD);
+        style |= WS_POPUP;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        a->fullscreen = true;
+        SetWindowPos(hwnd, HWND_TOP, target.left, target.top, target.right - target.left, target.bottom - target.top,
+                     SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    }
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    LogDisplayState("toggled", a);
+    UpdateWindow(hwnd);
 }
 
 void OnKeyDown(App* a, WPARAM vk) {
@@ -1184,13 +1589,17 @@ void OnKeyDown(App* a, WPARAM vk) {
         }
         break;
     case 'R': {
-        s.Reset();
-        s.SetSeed(a->opt.seed);
-        float crx = 1, cry = 0, crz = 0; a->renderer->cameraRight(crx, cry, crz);
-        s.SetCameraRight(crx, cry, crz);
-        const bool ok = s.SettleAll(800);
+        // [gameplay] R reloads the RIGHT-HAND RACK only: fresh rack-origin
+        // logs are re-seated and consumed ones are revived into the rack while
+        // the burning hearth, embers, clocks and phase stay exactly as they are.
+        const double btBefore = s.BurnTime();
+        const RefillReport rr = s.RefillRack();
+        LogF("refill: rackSpares=%d reseated=%d recycled=%d keptBurning=%d keptHearth=%d keptHeld=%d ashLeft=%d | phase=%ls bt=%.3f (unchanged=%d) burning=%d ash=%d embers=%.4f held=%u step=%llu",
+             rr.rackSpares, rr.reseated, rr.recycled, rr.keptBurning, rr.keptHearth, rr.keptHeld, rr.ashLeft,
+             PhaseName(s.GetPhase()), s.BurnTime(), (int)(s.BurnTime() == btBefore), s.BurningCount(), s.ConsumedCount(), s.EmberHeat(), s.HoldId(),
+             (unsigned long long)s.World().stepIndex());
+        LogSessionState(s, "after refill");
         a->lastPhase = s.GetPhase();
-        LogF("reset: fresh Jolt world settled=%d steps=%llu asleep=%d held=0 placed=0 phase=Gathering", (int)ok, (unsigned long long)s.World().stepIndex(), s.AsleepCount());
         break;
     }
     case VK_F12:
@@ -1223,7 +1632,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         a->lastTick = NowSeconds();
         a->startedAt = a->lastTick;
         a->fpsWindowStart = a->lastTick;
-        SetTimer(hwnd, kTimerId, kTimerMs, nullptr);
+        // [shell] The frame timer is armed only once the window is
+        // actually shown (RunInteractive), so the hidden startup window cannot
+        // re-enter OnTimer while the splash is being torn down.
         RefreshTitle(a);
         return 0;
     }
@@ -1231,7 +1642,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const int w = (int)LOWORD(lParam), h = (int)HIWORD(lParam);
         if (wParam != SIZE_MINIMIZED && w >= 8 && h >= 8 && (w != a->dibW || h != a->dibH)) {
             if (CreateSurface(a, w, h)) {
-                // [stage4-perf] live: the swap-chain buffers were resized inside CreateSurface;
+                // [perf] live: the swap-chain buffers were resized inside CreateSurface;
                 // the render loop presents the next frame (no synchronous offscreen render here).
                 if (!a->live) {
                     RenderFrame(a);
@@ -1246,7 +1657,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        if (a->live) { EndPaint(hwnd, &ps); return 0; }   // [stage4-perf] flip model: no GDI painting
+        if (a->live) { EndPaint(hwnd, &ps); return 0; }   // [perf] flip model: no GDI painting
         if (a->haveFrame && a->memDC && a->dib) {
             const double tp0 = NowSeconds();
             BitBlt(hdc, 0, 0, a->dibW, a->dibH, a->memDC, 0, 0, SRCCOPY);
@@ -1266,9 +1677,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOUSEMOVE: {
         PhysicsFpEnv();
         GameSession& s = *a->session;
-        if (!s.IsHolding()) return 0;
-        float lx = 0.0f, ly = 0.0f;
-        ClientToLogical(a, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), lx, ly);
+        ClientToLogical(a, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), a->mouseLx, a->mouseLy);
+        a->mouseInside = true;
+        a->lastMouseMoveAt = NowSeconds();
+        if (!s.IsHolding()) {
+            // [gameplay] point-select hover: raycast the visible spare hulls
+            RefreshHoverForCurrentCamera(a);
+            RefreshTitle(a);
+            return 0;
+        }
+        const float lx = a->mouseLx, ly = a->mouseLy;
         float wx = 0, wz = 0;
         if (!a->renderer->screenToWorldPlane(lx, ly, finalgame::kHoldPlaneY, wx, wz)) return 0;
         const float rawX = wx, rawZ = wz;
@@ -1295,14 +1713,35 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_KEYDOWN: {
+        // [shell] F11 toggles borderless fullscreen <-> windowed.  Alt+Enter
+        // usually arrives as WM_SYSKEYDOWN (handled below); also accept the plain
+        // WM_KEYDOWN form some injected-input paths produce.
+        if (wParam == VK_F11) {
+            if ((lParam & (1LL << 30)) == 0) ToggleBorderlessFullscreen(a);
+            return 0;
+        }
+        if (wParam == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000)) {
+            if ((lParam & (1LL << 30)) == 0) ToggleBorderlessFullscreen(a);
+            return 0;
+        }
         OnKeyDown(a, wParam);
         return 0;
+    }
+    case WM_SYSKEYDOWN: {
+        if (wParam == VK_RETURN && (lParam & (1LL << 29))) {   // Alt+Enter: context bit 29
+            if ((lParam & (1LL << 30)) == 0) ToggleBorderlessFullscreen(a);
+            return 0;
+        }
+        break;
     }
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) { UpdateCursorForPosition(a, hwnd); return TRUE; }
         break;
     case WM_CLOSE:
         DestroyWindow(hwnd);
+        return 0;
+    case WM_APP + 0x51:
+        ActivateAppWindow(a, "posted-startup");   // [shell] one-shot foreground re-assert after ShowWindow
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, kTimerId);
@@ -1315,8 +1754,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-int RunInteractive(App* a) {
+int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSink* progress) {
     a->profile = (std::getenv("FIRELIGHT_PROFILE") != nullptr);
+    auto report = [&](float fraction, const wchar_t* status, const wchar_t* detail) {
+        if (progress) progress->OnProgress(fraction, status, detail);
+    };
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -1326,26 +1768,67 @@ int RunInteractive(App* a) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kWindowClass;
-    if (!RegisterClassExW(&wc)) return 3;
+    if (!RegisterClassExW(&wc)) {
+        LogF("RegisterClassExW failed: %lu", GetLastError());
+        if (splash) ShowStartupError(splash, i18n::T(i18n::StrId::ErrRegisterWindow));
+        return 3;
+    }
 
+    // ---- [shell] display mode ----------------------------------------
+    // Default: a borderless WS_POPUP window covering the primary monitor's
+    // rcMonitor (not merely the work area), no title bar, no WS_EX_TOPMOST.
+    // `--windowed [WxH]` / explicit --width/--height select a normal resizable
+    // window with a title bar.  The windowed size is fitted to the work area
+    // exactly as before so small desktops and deterministic tests still work.
     RECT work{ 0, 0, 1920, 1080 };
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    if (work.right - work.left < 320 || work.bottom - work.top < 240) work = { 0, 0, 1920, 1080 };
     const int workW = std::max(640, (int)(work.right - work.left));
     const int workH = std::max(480, (int)(work.bottom - work.top));
-    int clientW = a->opt.width > 0 ? a->opt.width : 1440;
-    int clientH = a->opt.height > 0 ? a->opt.height : 810;
+    int windowedClientW = a->opt.width > 0 ? a->opt.width : 1440;
+    int windowedClientH = a->opt.height > 0 ? a->opt.height : 810;
     const int maxClientW = std::max(320, workW - 48);
     const int maxClientH = std::max(240, workH - 96);
-    if (clientW > maxClientW || clientH > maxClientH) {
-        const double k = std::min((double)maxClientW / clientW, (double)maxClientH / clientH);
-        clientW = std::max(320, (int)(clientW * k));
-        clientH = std::max(240, (int)(clientH * k));
+    if (windowedClientW > maxClientW || windowedClientH > maxClientH) {
+        const double k = std::min((double)maxClientW / windowedClientW, (double)maxClientH / windowedClientH);
+        windowedClientW = std::max(320, (int)(windowedClientW * k));
+        windowedClientH = std::max(240, (int)(windowedClientH * k));
     }
-    RECT wr{ 0, 0, clientW, clientH };
-    AdjustWindowRectEx(&wr, WS_OVERLAPPEDWINDOW, FALSE, 0);
-    const int winW = wr.right - wr.left, winH = wr.bottom - wr.top;
-    const int winX = work.left + std::max(0, (workW - winW) / 2);
-    const int winY = work.top + std::max(0, (workH - winH) / 2);
+    RECT wwr{ 0, 0, windowedClientW, windowedClientH };
+    AdjustWindowRectEx(&wwr, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    const int windowedOuterW = wwr.right - wwr.left, windowedOuterH = wwr.bottom - wwr.top;
+    const int windowedX = work.left + std::max(0, (workW - windowedOuterW) / 2);
+    const int windowedY = work.top + std::max(0, (workH - windowedOuterH) / 2);
+    a->windowedClientW = windowedClientW;
+    a->windowedClientH = windowedClientH;
+    a->windowedRect = { windowedX, windowedY, windowedX + windowedOuterW, windowedY + windowedOuterH };
+
+    RECT primary{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    {
+        POINT origin{ 0, 0 };
+        HMONITOR mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (mon && GetMonitorInfoW(mon, &mi)) primary = mi.rcMonitor;
+    }
+    const int primaryW = primary.right - primary.left, primaryH = primary.bottom - primary.top;
+    const bool startFullscreen = a->opt.fullscreen;
+    a->fullscreen = startFullscreen;
+    int clientW, clientH, winX, winY, winW, winH;
+    DWORD mainStyle;
+    DWORD mainExStyle;
+    if (startFullscreen) {
+        clientW = primaryW; clientH = primaryH;
+        winX = primary.left; winY = primary.top; winW = primaryW; winH = primaryH;
+        mainStyle = WS_POPUP;
+        mainExStyle = WS_EX_APPWINDOW;
+    } else {
+        clientW = a->windowedClientW; clientH = a->windowedClientH;
+        winX = a->windowedRect.left; winY = a->windowedRect.top;
+        winW = a->windowedRect.right - a->windowedRect.left; winH = a->windowedRect.bottom - a->windowedRect.top;
+        mainStyle = WS_OVERLAPPEDWINDOW;
+        mainExStyle = 0;
+    }
 
     float crx = 1, cry = 0, crz = 0;
     a->renderer = std::make_unique<FinalRenderer>();
@@ -1355,6 +1838,7 @@ int RunInteractive(App* a) {
         cfg.charPath = a->paths.charTex; cfg.ashPath = a->paths.ashTex;
         cfg.width = clientW; cfg.height = clientH;
         cfg.forceWarp = a->opt.forceWarp;
+        cfg.progress = progress;   // [shell] UI progress + async HLSL compile
         a->renderer->init(a->wic.Get(), cfg);
         a->renderer->uncapped = a->opt.uncapped;
         LogA(a->renderer->initLog);
@@ -1363,16 +1847,26 @@ int RunInteractive(App* a) {
         LogF("renderer ready: backend=%s software=%d forced=%d gpu=%s initMs=%.1f triangles/bodies=%d groups=%d", a->renderer->softwareRenderer ? "warp" : "hardware", (int)a->renderer->softwareRenderer, (int)a->renderer->softwareForced, a->renderer->gpuName.c_str(), a->renderer->initMs, a->renderer->meshTriangles, a->renderer->groupCount);
         a->renderer->cameraRight(crx, cry, crz);
         float ex = 0, ey = 0, ez = 0; a->renderer->cameraEye(ex, ey, ez);
-        LogF("camera(stage4): eye=(%.4f,%.4f,%.4f) right=(%.5f,%.3f,%.5f) holdPlaneY=%.3f", ex, ey, ez, crx, cry, crz, finalgame::kHoldPlaneY);
+        LogF("camera(world): eye=(%.4f,%.4f,%.4f) right=(%.5f,%.3f,%.5f) holdPlaneY=%.3f", ex, ey, ez, crx, cry, crz, finalgame::kHoldPlaneY);
     } catch (const std::exception& e) {
         LogF("renderer init FAILED: %s", e.what());
+        wchar_t msg[4096] = {};
+        swprintf_s(msg, i18n::T(i18n::StrId::ErrDirect3DInit), WidenUtf8(e.what()).c_str());
+        ShowStartupError(splash, msg);
         return 5;
     }
+    report(0.892f, i18n::T(i18n::StrId::ProgPreparingInterface), i18n::T(i18n::StrId::ProgFontsAndHintsDetail));
     a->hud = std::make_unique<Hud>();
-    if (!a->hud->Valid()) { LogF("GDI+ HUD fonts unavailable"); return 6; }
+    if (!a->hud->Valid()) {
+        LogF("GDI+ HUD fonts unavailable");
+        ShowStartupError(splash, i18n::T(i18n::StrId::ErrInterfaceFonts));
+        return 6;
+    }
+    report(0.902f, i18n::T(i18n::StrId::ProgArrangingLogs), i18n::T(i18n::StrId::ProgJoltWorldDetail));
     a->session = std::make_unique<GameSession>();
     a->session->SetSeed(a->opt.seed);
     a->session->SetCameraRight(crx, cry, crz);
+    report(0.924f, i18n::T(i18n::StrId::ProgSettlingLogs), i18n::T(i18n::StrId::ProgSettlingDetail));
     {
         const double t0 = NowSeconds();
         const bool ok = a->session->SettleAll(800);
@@ -1383,15 +1877,54 @@ int RunInteractive(App* a) {
     a->lastPhase = a->session->GetPhase();
     ComputeRackRect(a);
     LogF("rack logical rect: [%.1f,%.1f .. %.1f,%.1f]", a->rackRect[0], a->rackRect[1], a->rackRect[2], a->rackRect[3]);
+    report(0.966f, i18n::T(i18n::StrId::ProgCheckingScene), i18n::T(i18n::StrId::ProgWorldCameraDetail));
 
-    HWND hwnd = CreateWindowExW(0, kWindowClass, L"Firelight Stage IX", WS_OVERLAPPEDWINDOW,
+    // Minimum time on screen so a warm start never flashes the splash; all
+    // waiting is message-driven, so close requests and paints are handled.
+    if (splash && splash->IsOpen()) {
+        const double deadline = splash->shownAtSeconds() + 0.8;
+        const double remainMs = (deadline - NowSeconds()) * 1000.0;
+        if (remainMs > 0.0) {
+            LogF("splash: minimum dwell wait t=%.1fms remainingMs=%.1f", EntryMs(), remainMs);
+            splash->WaitUntil(deadline);
+        }
+        LogF("splash: minimum dwell reached t=%.1fms visibleMs=%.1f", EntryMs(), (NowSeconds() - splash->shownAtSeconds()) * 1000.0);
+    }
+
+    report(0.978f, i18n::T(i18n::StrId::ProgAlmostReady), i18n::T(i18n::StrId::ProgSettingUpWindowDetail));
+    HWND hwnd = CreateWindowExW(mainExStyle, kWindowClass, L"Firelight", mainStyle,
                                 winX, winY, winW, winH, nullptr, nullptr, GetModuleHandleW(nullptr), a);
-    if (!hwnd) { LogF("CreateWindowExW failed: %lu", GetLastError()); return 4; }
+    if (!hwnd) {
+        const DWORD e = GetLastError();
+        LogF("CreateWindowExW failed: %lu", e);
+        ShowStartupError(splash, i18n::T(i18n::StrId::ErrCreateMainWindow));
+        return 4;
+    }
+    LogF("window ready: mode=%s borderless=%d topmost=0 client=%dx%d window=%dx%d at (%d,%d) primaryMonitor=%dx%d workArea=%dx%d",
+         startFullscreen ? "fullscreen-borderless" : "windowed", (int)startFullscreen, clientW, clientH, winW, winH, winX, winY, primaryW, primaryH, workW, workH);
+    LogDisplayState("created", a);
+    report(0.990f, i18n::T(i18n::StrId::ProgLightingScreen), i18n::T(i18n::StrId::ProgToFireplaceDetail));
+    report(1.0f, i18n::T(i18n::StrId::ProgReady), i18n::T(i18n::StrId::ProgFireWaitingDetail));
+
+    // [shell] The splash is destroyed BEFORE the game window is shown.  While
+    // this process still owns the foreground (topmost splash), explicitly
+    // allow the foreground lock to be handed to the game window that follows.
+    AllowSetForegroundWindow(ASFW_ANY);
+    if (splash && (splash->IsOpen() || splash->shownAtSeconds() > 0.0)) {
+        const double visibleMs = (NowSeconds() - splash->shownAtSeconds()) * 1000.0;
+        splash->Close();
+        LogF("splash: closed t=%.1fms visibleMs=%.1f", EntryMs(), visibleMs);
+    }
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
-    LogF("window ready: client=%dx%d window=%dx%d at (%d,%d) workArea=%dx%d", clientW, clientH, winW, winH, winX, winY, workW, workH);
+    if (startFullscreen) SetWindowPos(hwnd, HWND_TOP, winX, winY, winW, winH, SWP_SHOWWINDOW);
+    ActivateAppWindow(a, "after-show");
+    LogF("window shown: t=%.1fms", EntryMs());
+    LogDisplayState("shown", a);
+    PostMessageW(hwnd, WM_APP + 0x51, 0, 0);   // one-shot re-assert from the message pump
+    SetTimer(hwnd, kTimerId, kTimerMs, nullptr);
 
-    // [stage4-perf] Switch the live window to the DXGI flip-model + cached-HUD-layer path when
+    // [perf] Switch the live window to the DXGI flip-model + cached-HUD-layer path when
     // available; fall back to the original WM_TIMER + readback + GDI+ + BitBlt host otherwise.
     if (a->renderer->initLive(hwnd)) {
         a->live = true;
@@ -1431,33 +1964,45 @@ int RunInteractive(App* a) {
 }
 
 void UsageToLog() {
-    LogA("Firelight.exe [options]  (stage9-final: portable single-file build; STAGE IX REKINDLE — 10-minute burn to embers, refuel, rekindle; collider-synchronized per-log shrink to coal lumps; contact-rooted char, fused ember bed, timber rack and masonry)");
+    LogA("Firelight.exe [options]  (v0.2: portable single-file build; borderless-fullscreen GUI shell with startup splash; point-select any spare in the rack, R reloads the rack; per-log mass-sized burn; refuel, rekindle; collider-synchronized shrink; contact-rooted char, fused ember bed, timber rack and masonry)");
     LogA("  Live game (default): Win32 window + D3D11 (hardware GPU, else WARP software) + Jolt CPU physics + GDI+ HUD");
-    LogA("    --width N --height N    client px (default 1440x810, fitted to the work area)");
+    LogA("    --fullscreen            default: borderless WS_POPUP fullscreen on the primary monitor (no title bar, not topmost)");
+    LogA("    --windowed [WxH]        normal resizable window with title bar (client default 1440x810, fitted to the work area)");
+    LogA("    --width N --height N    capture/output size; in the live GUI this also selects windowed mode with the given client size");
+    LogA("    --no-splash             skip the startup splash (useful for automation/diagnostics)");
+    LogA("    --uncapped              live only: uncapped presentation (tearing allowed) instead of 60 Hz vsync");
     LogA("    --f12 <png>             F12 screenshot path (default <asset-root>/captures/f12.png; embedded asset-root is the LocalAppData cache dir)");
     LogA("    --seed F --exposure F --ember F --relief F");
-    LogA("    --uncapped              live only: uncapped presentation (tearing allowed) instead of 60 Hz vsync");
     LogA("    --log <file>            write diagnostics to a text file");
     LogA("    --software-render       force the D3D11 WARP software rasterizer (same as FIRELIGHT_FORCE_WARP=1)");
+    LogA("    --lang auto|ru|en       UI language for splash, HUD, progress and startup errors (default auto: Windows user UI language; Russian -> ru, anything else -> en)");
+    LogA("    env FIRELIGHT_LANG=auto|ru|en  test/QA UI language override when --lang is auto/absent (explicit --lang ru|en wins)");
     LogA("    --diagnose              verify embedded assets + print backend policy, report to --log/stdout, exit (no D3D init)");
-    LogA("    --jitter-audit <csv>    [stage8-jitterfix] deterministic 600 s scripted-burn sleep/motion audit (no D3D, no window): one CSV row per fixed 1/60 s step + 'jitter-audit summary:' in --log");
+    LogA("    --jitter-audit <csv>    [jitter audit / mass-sized burn] deterministic scripted-burn sleep/motion audit to the last log's mass-sized burnout (no D3D, no window): one CSV row per fixed 1/60 s step + 'jitter-audit summary:' in --log");
     LogA("    env FIRELIGHT_BURN_SCALE=F  test/capture acceleration of the combustion clock (default 1.0; physics dt unchanged)");
     LogA("  Controls (live):");
-    LogA("    LMB on the right-hand rack = take the front/top spare log (body leaves Jolt; +-10 deg seeded yaw jitter)");
+    LogA("    Hover a spare in the right-hand rack = it is highlighted (live hull raycast through the active camera)");
+    LogA("    LMB on a rack spare = take THAT pointed log (body leaves Jolt; +-10 deg seeded yaw jitter); any of the spares can be chosen");
     LogA("    mouse = move the held log in the horizontal hold plane y=0.30 m (left/right + forward/back)");
     LogA("    ArrowLeft / ArrowRight = yaw about world +Y, 8 deg per press; ArrowUp / ArrowDown = pitch about the camera-right axis, 8 deg, clamped +-65 deg");
     LogA("    LMB / Space / Enter = throw the held log (velocity along its pointing direction + upward arc, real tumble, gravity, contacts, sleep)");
     LogA("    RMB while holding = put down (zero velocity)");
     LogA("    3 rack logs at rest inside the hearth -> ReadyToIgnite; Space / Enter / LMB (outside the rack) = ignite -> Burning");
-    LogA("    Burning lasts 10:00 per supported log.  The rack stays pickable while Burning and BurnedOut:");
-    LogA("    take a spare and throw it into the hearth to feed the fire (+10:00 fuel horizon, heat from real contacts).");
+    LogA("    Each log burns for its own mass-sized duration: 600 s for the 0.80 kg reference piece;");
+    LogA("    shipped logs span 6:04 (kindling) .. 13:44 (half-split birch), so they finish one by one.");
+    LogA("    The rack stays pickable while Burning and BurnedOut: throw a spare into the hearth to feed");
+    LogA("    the fire (that piece adds its own bornAt + duration horizon; heat from real contacts).");
     LogA("    Consumed logs become ash/embers in place and never burn again.  BurnedOut with warm embers:");
     LogA("    throw a fresh log onto the ember bed to rekindle (combustion clock continues, not reset).");
-    LogA("    R = reset, F12 = save screenshot, Esc = quit");
+    LogA("    BurnedOut with cold embers: R reloads the rack, then lay 3 fresh logs in the hearth and ignite them again (old ash stays ash).");
+    LogA("    R = reload the RIGHT-HAND RACK only: untouched spares are re-stacked, spent rack logs are recycled into fresh logs");
+    LogA("        (coldest ash first) until 12 spares are back; burning logs, embers, hearth logs and all clocks are NOT reset");
+    LogA("    F11 or Alt+Enter = toggle borderless fullscreen <-> windowed; window defaults to borderless fullscreen");
+    LogA("    F12 = save screenshot, Esc = quit");
     LogA("  Deterministic offscreen capture:");
     LogA("    --capture <png> --state empty|held|flight|ready|burning|burned|refuel|rekindle [--burn-time T] [--width W --height H] [--seed F]");
-    LogA("    --burn-time T   combustion-clock seconds, 0..1800 (burning default 2.5, burned runs to BurnedOut ~600.17 s)");
-    LogA("    --state burned --burn-time T > 600.17: keep cooling the ember bed for T - burnClock seconds (780 = +180 s, 960 = +360 s)");
+    LogA("    --burn-time T   combustion-clock seconds, 0..1800 (burning default 2.5, burned runs to BurnedOut when the last initial log is consumed: ~792 s for the scripted seed-7 batch)");
+    LogA("    --state burned --burn-time T beyond that: keep cooling the ember bed for T - burnClock seconds (e.g. 980 = +188 s)");
     LogA("    --state refuel   add a spare log at --refuel-at (default 540 s), stop at --burn-time (default 620 s, still Burning)");
     LogA("    --state rekindle burn out, then add a spare log onto the hot embers; stop at --burn-time (default +30 s after rekindle)");
     LogA("    --state held|flight extras: --aim-x X --aim-z Z --aim-yaw DEG --aim-pitch DEG [--flight-steps N]");
@@ -1474,6 +2019,7 @@ void UsageToLog() {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    g_entrySeconds = NowSeconds();
     SetProcessDPIAware();
 
     int argc = 0;
@@ -1489,13 +2035,52 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     if (!opt.logPath.empty()) g_logFile.open(opt.logPath, std::ios::out | std::ios::trunc);
     if (!parsed) { LogF("argument error: %s", Narrow(parseError).c_str()); return 2; }
+    // [i18n] Select and log the process language before anything user-visible
+    // (splash, progress lines, HUD, error dialogs) is created.
+    SelectAndLogLanguage(opt.langRequest);
     if (opt.help) { UsageToLog(); return 0; }
-    if (opt.capturePath.empty() && opt.width == 0 && opt.height == 0) { opt.width = 1440; opt.height = 810; }
 
-    // ---- [stage7-portable] embedded runtime assets + static backend diagnostics ----
-    // Runs BEFORE any D3D/WIC initialization: the renderer only ever receives paths
-    // inside the verified cache directory (or the explicit FIRELIGHT_ASSET_DIR tree).
-    const firelight::embedded::AssetPrepareResult assets = firelight::embedded::PrepareEmbeddedAssets();
+    // [shell] COM + GDI+ come up first (a few milliseconds) so the splash
+    // can be shown BEFORE the 94 MB embedded archive is verified/extracted, and
+    // long before D3D, textures, shader compile or the Jolt world.  The same
+    // runtime is then used by the HUD and WIC.  Pure headless paths skip it.
+    const bool graphicsNeeded = opt.jitterAuditPath.empty() && !opt.diagnose;
+    GraphicsRuntime graphics;
+    if (graphicsNeeded && !graphics.Init()) {
+        LogF("startup graphics runtime (COM/GDI+) failed t=%.1fms", EntryMs());
+        return 1;
+    }
+
+    // Only the interactive GUI gets the splash. --capture, --diagnose,
+    // --jitter-audit, --help and --no-splash never create its window.
+    const bool wantSplash = opt.splash && opt.capturePath.empty() && !opt.diagnose && opt.jitterAuditPath.empty();
+    std::unique_ptr<SplashScreen> splash;
+    SplashProgressSink progressSink;
+    if (wantSplash) {
+        auto candidate = std::make_unique<SplashScreen>();
+        LogF("splash: creating window t=%.1fms", EntryMs());
+        if (candidate->Create()) {
+            splash = std::move(candidate);
+            progressSink.splash = splash.get();
+            LogF("splash: shown at t=%.1fms window=%dx%d at (%d,%d) topmost=1 background=%s",
+                 EntryMs(), splash->width(), splash->height(), splash->x(), splash->y(),
+                 splash->backgroundDecoded() ? "embedded-jpeg-201" : "solid-gradient-fallback");
+            LogF("splash: create timings %s", Narrow(splash->timing()).c_str());
+            progressSink.OnProgress(0.003f, i18n::T(i18n::StrId::SplashDefaultStatus), i18n::T(i18n::StrId::ProgCheckingBuiltin));
+        } else {
+            LogF("splash: create FAILED t=%.1fms error=\"%s\"; continuing without splash",
+                 EntryMs(), Narrow(candidate->lastError()).c_str());
+        }
+    } else {
+        LogF("splash: disabled (headless capture/diagnose/jitter, --help, or --no-splash) t=%.1fms", EntryMs());
+    }
+    firelight::startup::ProgressSink* progress = splash ? static_cast<firelight::startup::ProgressSink*>(&progressSink) : nullptr;
+
+    // ---- [portable] embedded runtime assets + static backend diagnostics ----
+    // The renderer only ever receives paths inside the verified cache directory
+    // (or the explicit FIRELIGHT_ASSET_DIR tree).  Progress callbacks repaint and
+    // pump the splash throughout verification/extraction.
+    const firelight::embedded::AssetPrepareResult assets = firelight::embedded::PrepareEmbeddedAssets(progress);
     const firelight::diag::BackendDiag backend = firelight::diag::DescribeBackend();
     const std::string backendText = firelight::diag::BackendReport(backend);
     std::string assetText;
@@ -1519,9 +2104,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (opt.diagnose) { EchoDiagnostics(assetText); EchoDiagnostics(backendText + "\n"); }
     if (!assets.ok) {
         LogA("FATAL: embedded runtime assets unavailable; D3D11 renderer not started; exit code 7.");
-        if (opt.logPath.empty() && !opt.diagnose) {
-            MessageBoxW(nullptr, (assets.failureReason + L"\n\nFirelight did not start: its embedded assets could not be unpacked. No files were written next to the executable. Free some disk space or set FIRELIGHT_CACHE_ROOT to a writable directory and try again.").c_str(), L"Firelight — startup error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        if (splash) {
+            ShowStartupError(splash.get(), assets.failureReason + i18n::T(i18n::StrId::ErrAssetsSplashSuffix));
+        } else if (opt.logPath.empty() && !opt.diagnose) {
+            MessageBoxW(nullptr, (assets.failureReason + i18n::T(i18n::StrId::ErrAssetsNoSplashSuffix)).c_str(),
+                        i18n::T(i18n::StrId::ErrorDialogTitle), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
         }
+        if (splash && splash->IsOpen()) {
+            const double visibleMs = (NowSeconds() - splash->shownAtSeconds()) * 1000.0;
+            splash->Close();
+            LogF("splash: closed after error t=%.1fms visibleMs=%.1f", EntryMs(), visibleMs);
+        }
+        LogF("exit code 7");
         return 7;
     }
     if (opt.diagnose) {
@@ -1531,18 +2125,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
     if (!opt.jitterAuditPath.empty()) {
-        // [stage8-jitterfix] deterministic no-render audit of the staged burn collapse
+        // [jitter audit] deterministic no-render audit of the staged burn collapse
         PhysicsFpEnv();
         const int auditRc = RunJitterAudit(opt);
         LogF("exit code %d", auditRc);
         return auditRc;
     }
-
-    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(coHr) && coHr != RPC_E_CHANGED_MODE) { LogF("CoInitializeEx failed 0x%08X", (unsigned)coHr); return 1; }
-    ULONG_PTR gdipToken = 0;
-    Gdiplus::GdiplusStartupInput gdipInput;
-    if (Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr) != Gdiplus::Ok) { LogF("GdiplusStartup failed"); CoUninitialize(); return 1; }
+    if (progress) {
+        progressSink.OnProgress(0.100f, i18n::T(i18n::StrId::ProgResourcesReady),
+                                i18n::T(assets.extracted ? i18n::StrId::ProgFilesVerifiedDetail : i18n::StrId::ProgCachedVerifiedDetail));
+    }
 
     int exitCode = 1;
     {
@@ -1554,11 +2146,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         for (const fs::path& p : { paths.obj, paths.shader, paths.charTex, paths.ashTex, paths.splitwoodDir / L"splitwood.mtl" }) {
             if (!fs::exists(p)) { LogF("missing asset: %s", Narrow(p.wstring()).c_str()); missing = true; }
         }
-        if (missing) exitCode = 7;
+        if (missing) {
+            exitCode = 7;
+            if (splash) ShowStartupError(splash.get(), i18n::T(i18n::StrId::ErrMissingResources));
+        }
         else {
+            if (progress) progressSink.OnProgress(0.104f, i18n::T(i18n::StrId::ProgCheckingGraphics), i18n::T(i18n::StrId::ProgWicDetail));
             ComPtr<IWICImagingFactory> wic;
             HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
-            if (FAILED(hr)) { LogF("CoCreateInstance(WIC) failed 0x%08X", (unsigned)hr); exitCode = 8; }
+            if (FAILED(hr)) {
+                LogF("CoCreateInstance(WIC) failed 0x%08X", (unsigned)hr);
+                exitCode = 8;
+                if (splash) ShowStartupError(splash.get(), i18n::T(i18n::StrId::ErrWindowsImagingComponent));
+            }
             else {
                 try {
                     if (!options.capturePath.empty()) {
@@ -1568,20 +2168,32 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                         app->opt = options;
                         app->paths = paths;
                         app->wic = wic;
-                        exitCode = RunInteractive(app.get());
+                        exitCode = RunInteractive(app.get(), splash.get(), progress);
                     }
                 } catch (const std::exception& e) {
                     LogF("FATAL exception: %s", e.what());
                     exitCode = 99;
+                    if (splash) {
+                        wchar_t msg[4096] = {};
+                        swprintf_s(msg, i18n::T(i18n::StrId::ErrUnexpectedWithDetail), WidenUtf8(e.what()).c_str());
+                        ShowStartupError(splash.get(), msg);
+                    }
                 } catch (...) {
                     LogF("FATAL unknown exception");
                     exitCode = 98;
+                    if (splash) ShowStartupError(splash.get(), i18n::T(i18n::StrId::ErrUnexpected));
                 }
             }
         }
     }
-    Gdiplus::GdiplusShutdown(gdipToken);
-    CoUninitialize();
+    // Error paths return from RunInteractive while the splash is still up (the
+    // error message was shown above).  Close it explicitly so the log carries
+    // the same visible-duration record as the normal startup transition.
+    if (splash && splash->IsOpen()) {
+        const double visibleMs = (NowSeconds() - splash->shownAtSeconds()) * 1000.0;
+        splash->Close();
+        LogF("splash: closed after error t=%.1fms visibleMs=%.1f", EntryMs(), visibleMs);
+    }
     LogF("exit code %d", exitCode);
     return exitCode;
 }

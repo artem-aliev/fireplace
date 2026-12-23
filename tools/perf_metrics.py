@@ -1,4 +1,4 @@
-"""Image metrics for Firelight Stage IV-perf before/after comparisons (Pillow + numpy only).
+"""Image metrics for Firelight 3D-perf before/after comparisons (Pillow + numpy only).
 
 Usage:
   python tools/perf_metrics.py pair A.png B.png [--json out.json] [--sheet sheet.png --label-a ... --label-b ...]

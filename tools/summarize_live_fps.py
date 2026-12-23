@@ -1,10 +1,10 @@
-"""Parse Stage V live FPS logs into reports/stage5-final/artifacts/fps-summary.json.
+"""Parse earlier live FPS logs into reports/final/artifacts/fps-summary.json.
 
 All numbers come from actual D3D11 live windows at 1440x810 (FIRELIGHT_PROFILE=1).
 Idle: dedicated undisturbed runs, first (window-attach/warm-up) heartbeat excluded.
 Burning: 2-second profile windows of the full live E2E run, classified by the
 following heartbeat's phase=Burning line.  Baseline/perf prototypes retain their
-published Stage IV-perf burning numbers in the report; this script records the
+published 3D-perf burning numbers in the report; this script records the
 fresh same-method idle checks and the merged-candidate live runs.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-REP = WS / "reports" / "stage5-final"
+REP = WS / "reports" / "final"
 LOGS = REP / "logs"
 LIVE = REP / "live"
 OUT = REP / "artifacts" / "fps-summary.json"

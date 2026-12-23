@@ -1,15 +1,15 @@
-"""Summarize FIRELIGHT_PROFILE=1 live-e2e logs for stage6-perf.
+"""Summarize FIRELIGHT_PROFILE=1 live-e2e logs for perf.
 
 Parses every `profile-live:` line, carries the most recent `heartbeat: phase=...`
 as phase_at_line, and reports all windows / Burning-phase windows / volumetric
-Burning windows (fire_ms >= 4.0, same threshold as reports/stage6-final).
+Burning windows (fire_ms >= 4.0, same threshold as reports/final).
 No thresholds discard slow (or fast) frames: tail dips are shown verbatim.
 
 Usage:
-  <bundled python> experiments/stage6-perf/tools/perf_live_summary.py ^
-      --log baseline-vsync=reports/stage6-perf/logs/live/baseline-vsync/live-e2e-exe.log ^
-      --log opt3-vsync=reports/stage6-perf/logs/live/opt3-vsync/live-e2e-exe.log ^
-      --out reports/stage6-perf/artifacts/perf.json
+  <bundled python> experiments/perf/tools/perf_live_summary.py ^
+      --log baseline-vsync=reports/perf/logs/live/baseline-vsync/live-e2e-exe.log ^
+      --log opt3-vsync=reports/perf/logs/live/opt3-vsync/live-e2e-exe.log ^
+      --out reports/perf/artifacts/perf.json
 """
 from __future__ import annotations
 

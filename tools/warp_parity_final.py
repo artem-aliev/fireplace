@@ -1,13 +1,13 @@
-"""stage7-final WARP-vs-hardware parity + clipping metrics for the WARP 800x450 gameplay timeline.
+"""v0.1 WARP-vs-hardware parity + clipping metrics for the WARP 800x450 gameplay timeline.
 
-Hardware reference frames are the accepted 1600x900 captures (GPIO-identical to stage7-gameplay);
+Hardware reference frames are the accepted 1600x900 captures (GPIO-identical to gameplay);
 they are Lanczos-downscaled to 800x450 for comparison with the forced-WARP 800x450 captures of the same
 state.  WARP is a different rasterizer, so the comparison is structural (PSNR / 8x8-luma SSIM8), not
 bit-exact; the forced-WARP HUD notice (top-left, below the caption) exists only in WARP frames, so the
 "scene" region excludes the top HUD band (y >= 44 of 450).
 
 Run with the bundled QA Python (numpy + Pillow):
-  <bundled python> experiments/stage7-final/tools/warp_parity_final.py
+  <bundled python> experiments/v0.1/tools/warp_parity_final.py
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage7-final"
+REPORT = WS / "reports" / "v0.1"
 sys.path.insert(0, str(HERE))
 from perf_metrics import compare, load_rgb, ssim8, yprime  # noqa: E402
 

@@ -1,34 +1,56 @@
-"""Firelight stage7-final вЂ” live native E2E through posted Win32 messages.
+"""Firelight v0.2 — live native E2E through posted Win32 messages.
 
-Drives the real Firelight.exe window (title prefix "FirelightStage7 |")
+Drives the real Firelight.exe window (title prefix "Firelight v0.2 |")
 with PostMessage only
 (WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_KEYDOWN / F12): pick a log from the 3D rack,
 move it with the mouse over the horizontal hold plane, rotate it with the arrow
 keys, throw it into the hearth, repeat until ReadyToIgnite, ignite with Space,
-then exercise the stage7-core ten-minute mechanics in real time:
+then exercise the mass-sized burn mechanics in real time:
 
-  * default burn is 600 s; to keep this E2E bounded the exe is started with the
-    test-only env FIRELIGHT_BURN_SCALE (default here: 24 -> 600 s of combustion
-    clock in ~25 s of real time; physics dt and rendering stay unchanged).
-    The native selftest verifies the unaccelerated default 600 s horizon.
+  * each log's full-burn duration is fixed at enrollment from its pristine Jolt
+    wood mass: clamp(600 s * (m / 0.80 kg)^0.60, 240 s, 960 s).  Only the 0.80 kg
+    reference piece keeps the ten-minute horizon.  The scripted first six
+    (ids 10-15) span ~365.3 s (kindling id 10) .. ~791.8 s (half-split id 14),
+    so the batch burns out one by one and overall BurnedOut is at ~792 s.
+    To keep this E2E bounded the exe is started with the test-only env
+    FIRELIGHT_BURN_SCALE (default here: 24 -> ~792 combustion seconds in ~33 s
+    of real time; physics dt and rendering stay unchanged).  The native
+    selftest verifies the unaccelerated default horizons and the exact 600 s
+    reference.
   * refuel while Burning: during the hero close-up the rack stays pickable at
     its visible right-edge sliver; picking switches the session back to the wide
-    framing for aiming. A spare is thrown into the fire at burn clock ~540 s;
-    the session must stay Burning beyond 600 s with the fresh log as the only
-    live member and the original six consumed.
-  * after the extended batch burns out (~1140 s), the hot ember bed rekindles
-    when another spare is thrown in; the burn clock resumes (never resets) and
-    the new log burns for its own 600 s horizon.
-  * cold-embers non-rekindle and the exact 600 s default are native-selftest
-    checks (they need many simulated minutes, not real-time waiting).
+    framing for aiming.  At the ~540 s checkpoint the kindling (365 s) and the
+    lighter quarter ash (530 s) of the initial six are already ash.  The
+    refuelling spare adds ITS OWN bornAt + duration horizon.
+  * after the extended batch burns out, the hot ember bed rekindles when another
+    spare is thrown in; the burn clock resumes (never resets) and the new log
+    burns for its own horizon.
+  * cold-embers non-rekindle, per-log finish order, reference 600 s and the
+    clamp/power-law mapping are native-selftest checks (they need many simulated
+    minutes, not real-time waiting).
 
-Portable additions (stage7-final inherited from stage7-portable): --exe/--cwd select the isolated exe and its
+v0.2 gameplay additions exercised here on the real window:
+  * POINT-SELECT: a spare is chosen by pointing at its visible hull.  The
+    posted WM_MOUSEMOVE makes the game raycast the live convex hulls and report
+    the hovered id (`hover=` in the title / "hover: spare id=.." in the log);
+    WM_LBUTTONDOWN picks exactly that id (single click, no default-top pick).
+    Three DIFFERENT pieces are picked for the first fire by pointing at each.
+  * R REFILL: after the final burn-out R no longer resets the world.  It must
+    keep phase=BurnedOut, the paused burn clock, the terminal ash of the three
+    hearth-origin logs and their embers while reviving the spent rack-origin
+    logs into a full 12-log rack.  The test then lays a NEW fire in the cold
+    hearth (3 point-picked spare logs -> ReadyToIgnite -> Space -> Burning),
+    presses R again while that fire burns (all clocks/burning state survive)
+    and verifies the world was never reset.
+
+Portable additions: --exe/--cwd select the isolated exe and its
 arbitrary start directory; --strip-env/--env control its environment; --slow-software scales the wait
 timeouts and tolerances for the slow WARP software rasterizer (set FIRELIGHT_FORCE_WARP=1 with --env).
-Those options are launch/harness-only; the 31 check names and conditions of the gameplay suite are kept.
+The driver starts the shell in an explicit windowed client (--windowed WxH):
+the GUI itself defaults to borderless fullscreen.
 
 Usage:
-    py -3.12 experiments/stage7-final/tests/live_e2e.py [--outdir DIR] [--width 1440 --height 810] [--burn-scale 24]
+    py -3.12 tests/live_e2e.py [--outdir DIR] [--width 1440 --height 810] [--burn-scale 24]
 
 The camera replica (tools/proj.py) projects world points of the hold plane
 (y = 0.30 m) to logical 1600x900 canvas pixels; the script then converts to
@@ -57,7 +79,31 @@ sys.path.insert(0, str(ROOT / "tools"))
 from proj import Cam  # noqa: E402
 
 EXE = ROOT / "bin" / "Firelight.exe"
-TITLE_PREFIX = "FirelightStage9 |"
+TITLE_PREFIX = "Firelight v0.2 |"
+
+# Measured pristine full-burn durations (combustion-clock seconds, unaccelerated
+# default FIRELIGHT_BURN_SCALE=1) of the 15 shipped logs:
+#   duration = clamp(600 * (pristine_hull_mass_kg / 0.80)^0.60, 240, 960).
+# Reproduced by the native selftest; used here only to derive per-log deadlines.
+LOG_BURN_DURATION = {
+    1: 369.60, 2: 369.92, 3: 811.58, 4: 579.79, 5: 566.71,
+    6: 812.49, 7: 364.18, 8: 823.61, 9: 540.99, 10: 365.28,
+    11: 585.50, 12: 530.39, 13: 547.45, 14: 791.83, 15: 773.71,
+}
+
+# World-space centres of the twelve rack spares in the wide framing (metres,
+# initial settled RACK layout from a real F12 pose log).  The driver projects
+# them through the same wide camera replica as the renderer, so it can steer
+# the pointer at a *chosen unused* spare id instead of always hitting the
+# first hull the hero-sliver probe happens to find.  After R refill the rack
+# is re-seated at its canonical pose and settles; the hull radius is large
+# compared with the few-mm settle shift.
+RACK_SPARE_WORLD = {
+    1: (0.8421, 0.2555, 0.0092), 2: (0.9620, 0.2556, 0.0170), 3: (1.0932, 0.2613, 0.0307),
+    4: (1.2419, 0.2642, 0.0174), 5: (1.3601, 0.2614, 0.0226), 6: (0.9127, 0.3689, 0.0288),
+    7: (1.0310, 0.3592, 0.0304), 8: (1.1559, 0.3698, 0.0020), 9: (1.3128, 0.3675, 0.0133),
+    10: (0.9725, 0.4688, -0.0023), 11: (1.1121, 0.4761, 0.0324), 12: (1.2423, 0.4763, -0.0095),
+}
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 WM_MOUSEMOVE = 0x0200
@@ -134,7 +180,7 @@ def find_window(pid: int) -> int | None:
 
 class Live:
     def __init__(self, outdir: Path, logdir: Path, width: int, height: int, seed: float = 7.0, exe: str | None = None, uncapped: bool = False, burn_scale: float = 24.0,
-                 cwd: str | None = None, strip_env: bool = False, extra_env: dict | None = None, slow_software: bool = False):
+                 cwd: str | None = None, strip_env: bool = False, extra_env: dict | None = None, slow_software: bool = False, lang: str = "ru"):
         self.outdir, self.logdir = outdir, logdir
         self.exe = str(Path(exe or EXE).resolve())
         self.uncapped = bool(uncapped)
@@ -142,6 +188,10 @@ class Live:
         self.cwd = str(cwd or WORKSPACE)
         self.slow = bool(slow_software)
         self.strip_env = bool(strip_env)
+        # [i18n] This E2E path keeps the accepted Russian-expectation HUD; pass an
+        # explicit --lang ru so it is independent of the CI host's Windows UI
+        # language (the automatic default is en on a non-Russian host).
+        self.lang = str(lang)
         env = os.environ.copy()
         if strip_env:
             # Minimal Windows environment: no FIRELIGHT_*, no LOCALAPPDATA, no TEMP/TMP, no PATH.
@@ -154,14 +204,16 @@ class Live:
         for p in (self.log, self.f12):
             if p.exists():
                 p.unlink()
-        self.proc = subprocess.Popen([self.exe, "--width", str(width), "--height", str(height), "--log", str(self.log), "--f12", str(self.f12), "--seed", str(seed)] + (["--uncapped"] if self.uncapped else []),
+        # The interactive GUI defaults to borderless fullscreen; drive tests in
+        # an explicit fixed-size windowed client via --windowed WxH.
+        self.proc = subprocess.Popen([self.exe, "--windowed", f"{width}x{height}", "--log", str(self.log), "--f12", str(self.f12), "--seed", str(seed), "--lang", self.lang] + (["--uncapped"] if self.uncapped else []),
                                      cwd=self.cwd, env=env)
-        # [stage4-polish] wide framing = FinalRenderer kCamWide (az 2, el 15,
+        # [polish] wide framing = FinalRenderer kCamWide (az 2, el 15,
         # zoom 0.86, logical offset 46.5396 / 218.5090).  All picking and aiming
         # happens in this framing; the fire-hero close-up is only used while
         # Burning/BurnedOut (no mouse ray needed there).
         self.cam = Cam(az=2.0, el=15.0, dist=2.0, fov=31.0, tx=0.46, ty=0.25, zoom=0.86, offx=46.5396, offy=218.5090)
-        # [stage7-core] fire hero preset (FinalRenderer kCamFireHero): Burning /
+        # [burn] fire hero preset (FinalRenderer kCamFireHero): Burning /
         # BurnedOut while not holding.  Only its right-edge rack sliver is on the
         # 1600x900 canvas; picking there returns the session to the wide framing.
         self.camHero = Cam(az=2.0, el=15.0, dist=2.0, fov=31.0, tx=0.46, ty=0.25, zoom=1.24, offx=174.8489, offy=-23.4069)
@@ -172,6 +224,7 @@ class Live:
         self.steps: list[dict] = []
         self.last_client = (0, 0)
         self.f12_count = 0
+        self.last_hero_hover = 0
 
     # ---- basic helpers -------------------------------------------------------
     def read_log(self) -> str:
@@ -232,6 +285,16 @@ class Live:
         self.scale = min(self.cw / 1600.0, self.ch / 900.0)
         self.ox = (self.cw - 1600.0 * self.scale) / 2.0
         self.oy = (self.ch - 900.0 * self.scale) / 2.0
+        # The game takes the foreground after its splash (v0.2 focus handoff),
+        # so a real cursor resting over the new window can generate genuine
+        # WM_MOUSEMOVE messages that compete with the posted synthetic pointer
+        # moves below (observed as an aim_to result being overwritten).  Park
+        # the real cursor on an empty desktop corner outside the explicit
+        # --windowed client; the driver then relies purely on posted input.
+        try:
+            user32.SetCursorPos(8, 8)
+        except Exception:  # noqa: BLE001
+            pass
         self.wait_title("asleep=15/15", 60.0, "initial settle in title")
         self.record("attached", client=[self.cw, self.ch], scale=self.scale)
 
@@ -329,33 +392,114 @@ class Live:
 
     # ---- gameplay via posted messages --------------------------------------
     def pick_from_rack(self) -> str:
+        """[gameplay] kept for compatibility: point at the top-middle spare."""
+        return self.pick_logical_at(1228.0, 456.0)[0]
+
+    def hover_at(self, lx: float, ly: float, tries: int = 4) -> int:
+        """Post WM_MOUSEMOVE and read the hovered spare id from the title.
+
+        The reading must be stable across two samples 35 ms apart: moving the
+        pointer into the Burning/BurnedOut rack sliver makes the live view
+        zoom out to the wide framing (rack focus), which changes the camera and
+        therefore the hovered hull under the same pixel once.  A re-post makes
+        the raycast consistent with the framing actually presented.  Returns 0
+        when the pixel consistently misses a pickable spare hull.
+        """
+        px, py = self.logical_to_client(lx, ly)
+        misses = 0
+        for _ in range(tries):
+            self.move_client(px, py)
+            time.sleep(0.055)
+            h1 = self.title_fields().get("hover", "0")
+            time.sleep(0.035)
+            h2 = self.title_fields().get("hover", "0")
+            if h1 == h2 and h1 not in ("0", ""):
+                return int(h1)
+            if h1 == h2 == "0":
+                misses += 1
+                if misses >= 2:
+                    return 0
+        return 0
+
+    def pick_logical_at(self, lx: float, ly: float):
+        """[gameplay] point at a spare hull (logical px), click it, and verify
+        the picked id equals the hovered id reported by the game."""
         before = self.title_fields().get("held", "0")
-        # world point on the front part of the top rack row (inside the rack hit rectangle)
-        lx, ly = self.cam.project(1.10, 0.49, 0.08)
+        hv = self.hover_at(lx, ly)
         self.click_logical(lx, ly)
         self.wait_for(lambda: self.title_fields().get("held", "0") not in ("0", before), 6.0, "log picked (held != 0)")
         self.wait_for(lambda: "after pick: phase=" in self.read_log(), 4.0, "pick log line")
         f = self.title_fields()
-        self.record("pick", held=f.get("held"), logical=[round(lx, 1), round(ly, 1)])
-        return f.get("held", "?")
+        hid = f.get("held", "?")
+        self.record("pick_point", held=hid, hover=hv, logical=[round(lx, 1), round(ly, 1)])
+        return hid, hv
 
-    def pick_from_rack_hero(self) -> str:
-        """[stage7-core] Pick a spare while Burning/BurnedOut (fire-hero framing).
-        Only a sliver of the rack is on the canvas at the right edge; the click
-        goes to a world point of the rack projected with the hero camera."""
+    def pick_from_rack_hero(self, avoid=None) -> str:
+        """[burn] Pick a spare while Burning/BurnedOut (fire-hero framing).
+        [gameplay] The hero close-up crops the rack to its right-edge
+        sliver.  Reaching for the rack with the pointer (moving into the
+        right-edge region of the canvas) makes the LIVE view zoom out to the
+        wide rack-focus framing, where every spare hull can be pointed at.
+        Point at a visible spare there (hovered id > 0), click, and require
+        the picked id to be exactly that hovered spare.
+
+        When `avoid` (a set of spare ids already chosen during the run) is
+        given, only a spare id NOT in avoid is accepted: the driver projects
+        each unused spare's canonical centre through the wide-camera replica
+        and probes those points first, then the legacy candidates and grid.
+        This makes the run's point-select coverage genuinely pick more
+        distinct spares (and not repeat [9,10,11] after a refill)."""
+        avoid = {int(i) for i in (avoid or ())}
         before = self.title_fields().get("held", "0")
-        lx, ly = self.camHero.project(0.82, 0.40, 0.10)
-        if not (1470.0 <= lx <= 1599.0):
-            raise AssertionError(f"hero rack pick point is off-canvas: logical=({lx:.1f},{ly:.1f})")
+        pt = None
+        hv = 0
+        # 1) move the pointer into the right-edge rack zone -> rack-focus (wide live view)
+        self.move_client(*self.logical_to_client(1520.0, 500.0))
+        time.sleep(0.16)
+        # 2a) targeted probes: canonical centre of each not-yet-used spare,
+        # projected with the same wide camera the renderer uses.
+        probes = []
+        for sid in sorted(RACK_SPARE_WORLD):
+            if sid in avoid:
+                continue
+            try:
+                lx, ly = self.cam.project(*RACK_SPARE_WORLD[sid])
+            except Exception:  # noqa: BLE001
+                continue
+            if 380.0 <= lx <= 1590.0 and 80.0 <= ly <= 860.0:
+                probes.append((float(lx), float(ly)))
+        # 2b) probe-verified WIDE-framing rack points (top/middle/bottom rows), then a sweep fallback
+        candidates = [(1372.0, 546.0), (1426.0, 618.0), (1318.0, 618.0), (1210.0, 546.0), (1174.0, 636.0),
+                      (1176.0, 546.0), (1318.0, 582.0), (1264.0, 582.0), (1120.0, 546.0), (1084.0, 636.0)]
+
+        def probe_points():
+            for p in probes:
+                yield p
+            for p in candidates:
+                yield p
+            for gy in range(430, 700, 14):
+                for gx in range(1040, 1470, 16):
+                    yield (float(gx), float(gy))
+
+        for (lx, ly) in probe_points():
+            h = self.hover_at(lx, ly)
+            if h > 0 and h not in avoid:
+                hv, pt = h, (lx, ly)
+                break
+        if pt is None:
+            raise AssertionError(f"no unused spare hull is hoverable after focusing the rack (avoid={sorted(avoid)})")
+        lx, ly = pt
         self.click_logical(lx, ly)
         self.wait_for(lambda: self.title_fields().get("held", "0") not in ("0", before), 6.0, "log picked in hero framing (held != 0)")
         self.wait_for(lambda: "after pick: phase=" in self.read_log(), 4.0, "pick log line (hero)")
         f = self.title_fields()
-        self.record("pick_hero", held=f.get("held"), phase=f.get("phase"), logical=[round(lx, 1), round(ly, 1)])
-        return f.get("held", "?")
+        hid = f.get("held", "?")
+        self.last_hero_hover = hv
+        self.record("pick_hero", held=hid, hover=hv, avoided=sorted(avoid), phase=f.get("phase"), logical=[round(lx, 1), round(ly, 1)])
+        return hid
 
     def f12_thermals(self, name: str):
-        """[stage7-core] Parse the F12 thermal + fire lines emitted by the shot just saved."""
+        """[burn] Parse the F12 thermal + fire lines emitted by the shot just saved."""
         lines: list[str] = []
         idx = None
         end = time.time() + 2.0
@@ -475,18 +619,19 @@ class Live:
 def main() -> int:
     make_process_dpi_aware()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--outdir", default=str(WORKSPACE / "reports" / "stage7-final" / "live" / "scale24-default"))
-    ap.add_argument("--logdir", default=str(WORKSPACE / "reports" / "stage7-final" / "logs" / "live" / "scale24-default"))
+    ap.add_argument("--outdir", default=str(ROOT / "reports" / "live" / "hw-scale24"))
+    ap.add_argument("--logdir", default=str(ROOT / "reports" / "logs" / "live" / "hw-scale24"))
     ap.add_argument("--width", type=int, default=1440)
     ap.add_argument("--height", type=int, default=810)
     ap.add_argument("--seed", type=float, default=7.0)
-    ap.add_argument("--exe", default="", help="override exe path (default experiments/stage7-final/bin/Firelight.exe)")
-    ap.add_argument("--uncapped", action="store_true", help="[stage4-perf] pass --uncapped (Present(0, ALLOW_TEARING)) to the live exe")
-    ap.add_argument("--burn-scale", type=float, default=24.0, help="[stage7-core] FIRELIGHT_BURN_SCALE for the exe under test (default 24: one 600 s batch ~25 s real)")
+    ap.add_argument("--exe", default="", help="override exe path (default bin/Firelight.exe)")
+    ap.add_argument("--uncapped", action="store_true", help="[perf] pass --uncapped (Present(0, ALLOW_TEARING)) to the live exe")
+    ap.add_argument("--burn-scale", type=float, default=24.0, help="[burn] FIRELIGHT_BURN_SCALE for the exe under test (default 24: one 600 s batch ~25 s real)")
     ap.add_argument("--cwd", default="", help="start directory for the exe (default workspace; QA uses an arbitrary/empty dir)")
     ap.add_argument("--strip-env", action="store_true", help="launch with only SystemRoot/WINDIR/SystemDrive (+ --env KEY=VALUE); no FIRELIGHT_*, LOCALAPPDATA, TEMP, PATH")
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra environment variable for the exe (repeatable)")
     ap.add_argument("--slow-software", action="store_true", help="WARP profile: keep all checks, scale wait timeouts/margins for slow software rendering")
+    ap.add_argument("--lang", default="ru", choices=["auto", "ru", "en"], help="[i18n] UI language passed to the exe as --lang (default ru for the Russian-expectation E2E path)")
     args = ap.parse_args()
     # Absolute paths: the exe is deliberately started with an arbitrary --cwd, so
     # relative --log/--f12/--outdir arguments would otherwise resolve differently
@@ -502,7 +647,7 @@ def main() -> int:
         extra_env[key] = value
     slow = bool(args.slow_software)
     live = Live(outdir, logdir, args.width, args.height, args.seed, exe=(args.exe or None), uncapped=args.uncapped, burn_scale=args.burn_scale,
-                cwd=(args.cwd or None), strip_env=args.strip_env, extra_env=extra_env, slow_software=slow)
+                cwd=(args.cwd or None), strip_env=args.strip_env, extra_env=extra_env, slow_software=slow, lang=args.lang)
     checks: list[dict] = []
     ok = True
 
@@ -522,9 +667,11 @@ def main() -> int:
         check("initial_rack12_hearth3_pose_layout", sum(1 for i in range(1, 13) if p0[i]["pos"][0] > 0.7) == 12 and sum(1 for i in (13, 14, 15) if abs(p0[i]["pos"][0]) < 0.46) == 3,
               f"rack x={[round(p0[i]['pos'][0], 3) for i in (1, 5, 10, 12)]}, hearth x={[round(p0[i]['pos'][0], 3) for i in (13, 14, 15)]}")
 
-        # ---------------- throw 1: click pick -> mouse aim -> 12 RIGHT + 1 DOWN -> click throw ------------
-        id1 = live.pick_from_rack()
-        check("pick_top_rack_log_id_11", id1 == "11", f"held={id1}")
+        # ---------------- throw 1: POINT at the top-middle spare (logical 1228,456), click pick ->
+        #                  mouse aim -> 12 RIGHT + 1 DOWN -> click throw --------------------------------
+        id1, hv1 = live.pick_logical_at(1228.0, 456.0)
+        check("pick_top_rack_log_id_11", id1 == "11" and hv1 == 11, f"held={id1} hovered={hv1}")
+        check("point_select_hover_id_equals_picked_id_11", hv1 == int(id1), f"hovered={hv1} held={id1}")
         picklog = live.log_after("pick: id=")
         jit = [ln for ln in picklog.splitlines() if ln.startswith("pick:")][:1]
         print("  ", jit[0] if jit else "")
@@ -546,10 +693,10 @@ def main() -> int:
               and abs(aim_x1 - 0.50) <= 0.006 and abs(aim_z1 - 0.20) <= 0.006
               and abs(heldpose["pos"][0] - aim_x1) < 0.001 and abs(heldpose["pos"][2] - aim_z1) < 0.001,
               f"held pose={heldpose.get('pos')} title aim=({aim_x1:.3f},{aim_z1:.3f}) target=(0.500,0.200) tol=0.006")
-        # [stage6-throw] gentle zero-spin drop: the log is held SIDEWAYS over the
+        # [throw] gentle zero-spin drop: the log is held SIDEWAYS over the
         # firebox (yaw 96 = 12 x 8 deg, aim z 0.05) instead of pointing at the camera.
         live.aim_to(0.10, 0.05)
-        # [stage5-splitwood] The picked log now keeps its real split resting yaw
+        # [splitwood] The picked log now keeps its real split resting yaw
         # (the old round log sat at ~0 deg; split id 11 idles near +4 deg).  Measure
         # the 12 x 8 deg arrow delta relative to the pre-arrow title instead of
         # hard-coding the old cylinder's absolute 175/176 deg.
@@ -591,8 +738,9 @@ def main() -> int:
               f"rest pose={pl1.get('pos')} vel={pl1.get('vel')} sleeping={pl1.get('sleeping')}")
         print("  landed:", pl1)
 
-        # ---------------- throw 2: pick -> aim (-0.08, 0.05) -> 12 RIGHT + 2 UP -> SPACE ----------------
-        id2 = live.pick_from_rack()
+        # ---------------- throw 2: POINT at the top-LEFT spare (logical 1138,456) -> aim (-0.08, 0.05) ->
+        #                  12 RIGHT + 2 UP -> SPACE ---------------------------------------------------
+        id2, hv2 = live.pick_logical_at(1138.0, 456.0)
         live.aim_to(-0.08, 0.05)
         title_before_arrows = live.title()
         live.press(VK_RIGHT, 12)
@@ -603,7 +751,7 @@ def main() -> int:
             time.sleep(0.15)
         live.f12_shot("live-04-throw2-aimed.png")
         tf2 = live.title_fields()
-        check("second_pick_used_next_spare_log", id2 not in ("0", "11"), f"held={id2} title yaw={tf2.get('yaw')} pitch={tf2.get('pitch')}")
+        check("second_pick_used_next_spare_log", id2 not in ("0", "11") and id2 == "10" and hv2 == 10, f"held={id2} hovered={hv2} title yaw={tf2.get('yaw')} pitch={tf2.get('pitch')}")
         live.throw("space")
         live.wait_for(lambda: live.title_fields().get("held") == "0", 4.0, "release via Space")
         live.wait_title("placed=2/3 | settled=2 |", 15.0, "second thrown log settled in hearth")
@@ -612,8 +760,9 @@ def main() -> int:
         pl2 = live.f12_poses("live-05-throw2-landed-settled.png")
         print("  landed2:", {k: v["pos"] for k, v in pl2.items() if k <= 3})
 
-        # ---------------- throw 3: pick -> aim (-0.08, 0.05) -> 12 RIGHT + 3 UP -> ENTER ----------------
-        id3 = live.pick_from_rack()
+        # ---------------- throw 3: POINT at the top-RIGHT spare (logical 1318,456) -> aim (-0.08, 0.05) ->
+        #                  12 RIGHT + 3 UP -> ENTER ---------------------------------------------------
+        id3, hv3 = live.pick_logical_at(1318.0, 456.0)
         live.aim_to(-0.08, 0.05)
         title_before_arrows = live.title()
         live.press(VK_RIGHT, 12)
@@ -623,7 +772,9 @@ def main() -> int:
         else:
             time.sleep(0.15)
         live.f12_shot("live-06-throw3-aimed.png")
-        check("third_pick_used_next_spare_log", id3 not in ("0", "11", id2), f"held={id3}")
+        check("third_pick_used_next_spare_log", id3 not in ("0", "11", id2) and id3 == "12" and hv3 == 12, f"held={id3} hovered={hv3}")
+        check("point_select_three_distinct_pointed_spares", len({id1, id2, id3}) == 3 and {hv1, hv2, hv3} == {11, 10, 12},
+              f"hovered={[hv1, hv2, hv3]} picked={[id1, id2, id3]}")
         live.throw("enter")
         live.wait_for(lambda: live.title_fields().get("held") == "0", 4.0, "release via Enter")
         live.wait_title("phase=ReadyToIgnite", 20.0, "ReadyToIgnite after third settled hearth log")
@@ -649,7 +800,11 @@ def main() -> int:
         tfb = live.title_fields()
         elapsed1 = time.time() - t_ign
         bt1 = float(tfb.get("bt", "0"))
-        check("space_ignites_burning_with_accelerated_combustion_clock", "phase=Burning" in live.title() and bt1 > 25.0 and "fuelEnd" not in tfb and abs(float(tfb.get("end", "0")) - 600.0) < 0.05,
+        # The initial six get per-log mass-sized durations; the projected
+        # FuelEndTime at ignition is the heaviest one's horizon (half-split
+        # id 14, bornAt 0 -> 791.83 s), not 600 s.
+        check("space_ignites_burning_with_accelerated_combustion_clock_and_mass_sized_deadline", "phase=Burning" in live.title() and bt1 > 25.0 and "fuelEnd" not in tfb
+              and abs(float(tfb.get("end", "0")) - 791.83) < 0.06,
               f"bt={bt1:.2f} end={tfb.get('end')} scale={live.burn_scale:g} real={elapsed1:.2f}s")
         therm1, fire1 = live.f12_thermals("live-08-burning-early.png")
         live.record("burning-early", bt=bt1, fire=fire1)
@@ -668,51 +823,80 @@ def main() -> int:
         live.wait_for(lambda: float(live.title_fields().get("bt", "0")) >= 540.0, 45.0, "burn clock reaches 540 s while Burning")
         tf540 = live.title_fields()
         live.record("at-540", title_fields=tf540)
-        check("before_refuel_six_members_are_alive_at_540s_clock", "phase=Burning" in live.title() and tf540.get("burning") == "6" and tf540.get("ash") == "0"
-              and abs(float(tf540.get("end", "0")) - 600.0) < 0.05 and float(tf540.get("bt", "0")) < 562.0,
+        # At 540 s the kindling id 10 (365.3 s) and the lighter quarter ash
+        # id 12 (530.4 s) are already consumed; the other four originals
+        # (ash 13, oak 11, half 15, half 14) are still burning at different
+        # stages, and the projected deadline is still the heaviest original's
+        # 791.83 s.
+        check("before_refuel_at_540s_kindling_and_lighter_ash_already_consumed_other_four_alive", "phase=Burning" in live.title() and tf540.get("burning") == "4" and tf540.get("ash") == "2"
+              and abs(float(tf540.get("end", "0")) - 791.83) < 0.06 and float(tf540.get("bt", "0")) < 562.0,
               f"bt={tf540.get('bt')} burning={tf540.get('burning')} ash={tf540.get('ash')} end={tf540.get('end')}")
         live.f12_shot("live-09-burning-540s.png")
-        id4 = live.pick_from_rack_hero()
+        # spares already chosen by pointing in this run; every later hero pick
+        # asks the driver for an unused id so the aggregate distinct-spare
+        # check reflects real, dynamic coverage rather than a fixed probe order.
+        used_spare_ids = {int(id1), int(id2), int(id3)}
+        id4 = live.pick_from_rack_hero(avoid=used_spare_ids)
+        used_spare_ids.add(int(id4))
         live.record("refuel-picked", id=id4, phase=live.title_fields().get("phase"))
-        check("rack_still_pickable_while_burning_hero_framing", id4 not in ("0", "", "11", "10", "12") and live.title_fields().get("phase") == "Burning",
-              f"picked id={id4} title={live.title()}")
+        check("rack_still_pickable_while_burning_hero_framing", id4 not in ("0", "", "11", "10", "12") and live.title_fields().get("phase") == "Burning"
+              and live.last_hero_hover == int(id4),
+              f"picked id={id4} hovered={live.last_hero_hover} title={live.title()}")
         live.aim_to(0.10, 0.05, timeout=4.0)       # the session returns to wide framing while holding
         live.press(VK_RIGHT, 12)
         live.press(VK_DOWN, 1)
         time.sleep(0.15)
         live.f12_shot("live-09b-refuel-aimed.png")
         tfaim = live.title_fields()
-        check("holding_during_burning_keeps_fire_state_and_switches_to_wide_aim", tfaim.get("held") == id4 and tfaim.get("phase") == "Burning" and tfaim.get("burning") == "6" and tfaim.get("aim") == "(0.100,0.050)",
-              f"held={tfaim.get('held')} aim={tfaim.get('aim')} burning={tfaim.get('burning')}")
+        # While the spare is held it is not yet a member; meanwhile the light
+        # original quarter ash id 13 finishes at ~547.6 s, so the live original
+        # count is 4 just after the pick and 3 from ~548 s on (never 0/1).
+        check("holding_during_burning_keeps_fire_state_and_switches_to_wide_aim", tfaim.get("held") == id4 and tfaim.get("phase") == "Burning"
+              and tfaim.get("burning") in ("3", "4") and tfaim.get("aim") == "(0.100,0.050)",
+              f"held={tfaim.get('held')} aim={tfaim.get('aim')} burning={tfaim.get('burning')} bt={tfaim.get('bt')}")
         live.throw("space")
         live.wait_for(lambda: live.title_fields().get("held") == "0", 4.0, "refuel release via Space")
-        live.wait_for(lambda: live.title_fields().get("burning") == "7", 8.0, "fresh log enrolled as seventh burning member")
+        live.wait_for(lambda: live.title_fields().get("burning") == "4", 8.0, "fresh log enrolled as the fourth live member (3 originals + fresh)")
         tf7 = live.title_fields()
         live.record("refuel-enrolled", title_fields=tf7)
         end7 = float(tf7.get("end", "0"))
-        check("thrown_log_enrolls_as_seventh_member_and_extends_deadline", tf7.get("burning") == "7" and tf7.get("phase") == "Burning" and 1139.9 <= end7 <= 1166.0 and float(tf7.get("bt", "0")) < 570.0,
+        # The refuelling spare (whatever visible hero-sliver id the pointer
+        # picked) contributes its own bornAt + mass-sized duration.  Its
+        # projected bornAt is end7 - duration; the clock read now is a little
+        # after enrollment.
+        d4 = LOG_BURN_DURATION[int(id4)]
+        bt7 = float(tf7.get("bt", "0"))
+        age4 = bt7 - (end7 - d4)
+        check("thrown_log_enrolls_as_fourth_live_member_and_extends_deadline_by_its_own_duration",
+              tf7.get("burning") == "4" and tf7.get("phase") == "Burning" and bt7 < 585.0 and 0.0 <= age4 <= 15.0
+              and end7 >= max(791.83, 0.0) - 1.0 and end7 >= bt7 + d4 - 25.0,
               f"bt={tf7.get('bt')} burning={tf7.get('burning')} ash={tf7.get('ash')} end={tf7.get('end')}")
         extended_end = end7
 
-        # after the original 600 s deadline: originals consumed, fresh log alone keeps Burning
-        live.wait_for(lambda: float(live.title_fields().get("bt", "0")) >= 606.0, 25.0, "burn clock passes the original 600 s deadline")
+        # At 605-606 s the two half-split originals (774 s / 792 s) still burn
+        # alongside the fresh log: burning=3, ash=4.  Wait until 840 s (past the
+        # original batch's ~792 s deadline, before the fresh log's own finish):
+        # now the original six are all ash and the fresh log is the ONLY live
+        # member.
+        live.wait_for(lambda: float(live.title_fields().get("bt", "0")) >= 840.0, 30.0, "burn clock passes the original batch's mass-sized deadline")
         tf605 = live.title_fields()
-        live.record("past-600", title_fields=tf605)
-        check("fire_stays_burning_past_original_600s_deadline", tf605.get("phase") == "Burning" and float(tf605.get("bt", "0")) > 600.0 and tf605.get("burning") == "1" and tf605.get("ash") == "6"
+        live.record("past-original-deadline-840", title_fields=tf605)
+        check("fire_stays_burning_past_original_batch_deadline_with_fresh_log_as_only_live_member", tf605.get("phase") == "Burning" and float(tf605.get("bt", "0")) > 792.0 and tf605.get("burning") == "1" and tf605.get("ash") == "6"
               and abs(float(tf605.get("end", "0")) - extended_end) < 0.05,
               f"bt={tf605.get('bt')} phase={tf605.get('phase')} burning={tf605.get('burning')} ash={tf605.get('ash')} end={tf605.get('end')}")
-        live.f12_shot("live-10-refueled-past-600s.png")
-        therm10, fire10 = live.f12_thermals("live-10-refueled-past-600s.png")
-        live.record("past-600-f12", fire=fire10)
+        live.f12_shot("live-10-refueled-only-fresh-at-840s.png")
+        therm10, fire10 = live.f12_thermals("live-10-refueled-only-fresh-at-840s.png")
+        live.record("past-original-deadline-840-f12", fire=fire10)
         fresh_id = int(id4)
         old_ids = [10, 11, 12, 13, 14, 15]
         old_ok = len([i for i in old_ids if i in therm10 and therm10[i]["consumed"] and not therm10[i]["member"] and therm10[i]["burn"] >= 0.9999]) == 6
         fresh_ok = fresh_id in therm10 and therm10[fresh_id]["member"] and not therm10[fresh_id]["consumed"] and therm10[fresh_id]["heat"] > 0.8 and therm10[fresh_id]["burn"] > 0.05
-        check("past_600s_original_six_are_ash_and_fresh_log_is_the_only_live_member",
-              old_ok and fresh_ok and fire10.get("burning") == 1 and fire10.get("consumed") == 6 and fire10.get("flames", 0) > 0 and fire10.get("roots", 0) > 0 and fire10.get("fuelEnd", 0) > 1139.0,
+        check("at_840s_original_six_are_ash_and_fresh_log_is_the_only_live_member",
+              old_ok and fresh_ok and fire10.get("burning") == 1 and fire10.get("consumed") == 6 and fire10.get("flames", 0) > 0 and fire10.get("roots", 0) > 0
+              and extended_end - 0.6 <= fire10.get("fuelEnd", 0) <= extended_end + 0.6,
               f"old6_ok={old_ok} fresh={therm10.get(fresh_id)} fire={fire10}")
 
-        # ---------------- second burnout at the refueled batch's own deadline (~1140 s clock) ----------------
+        # ---------------- second burnout at the refueled batch's own deadline (extended_end) ----------------
         live.wait_for(lambda: "phase=BurnedOut" in live.title(), 45.0, "extended batch reaches BurnedOut")
         time.sleep(0.15)
         live.f12_shot("live-11-burned-out-extended.png")
@@ -730,10 +914,12 @@ def main() -> int:
               f"consumed={sum(1 for v in therm11.values() if v['consumed'])} fire={fire11}")
 
         # ---------------- rekindle from BurnedOut: pick a spare from the rack (hero framing), throw onto warm embers ----------------
-        id5 = live.pick_from_rack_hero()
+        id5 = live.pick_from_rack_hero(avoid=used_spare_ids)
+        used_spare_ids.add(int(id5))
         tfp5 = live.title_fields()
-        check("rack_still_pickable_after_burned_out", id5 not in ("0", "", id4, "11", "10", "12") and tfp5.get("phase") == "BurnedOut" and tfp5.get("held") == id5,
-              f"picked id={id5} phase={tfp5.get('phase')}")
+        check("rack_still_pickable_after_burned_out", id5 not in ("0", "", id4, "11", "10", "12") and tfp5.get("phase") == "BurnedOut" and tfp5.get("held") == id5
+              and live.last_hero_hover == int(id5),
+              f"picked id={id5} hovered={live.last_hero_hover} phase={tfp5.get('phase')}")
         live.aim_to(0.10, 0.05, timeout=4.0)
         live.press(VK_RIGHT, 12)
         live.press(VK_DOWN, 1)
@@ -748,9 +934,15 @@ def main() -> int:
         tfrek = live.title_fields()
         bt_rek = float(tfrek.get("bt", "0"))
         live.record("rekindled", title_fields=tfrek)
+        # The rekindled spare (the hero-sliver id the pointer picked) burns for
+        # ITS OWN mass-sized duration: deadline = bornAt + its duration.
+        d5 = LOG_BURN_DURATION[int(id5)]
+        rekindle_end = float(tfrek.get("end", "0"))
+        age5 = bt_rek - (rekindle_end - d5)
         check("throwing_onto_warm_embers_rekindles_and_keeps_the_burn_clock", "phase=Burning" in live.title() and tfrek.get("burning") == "1" and tfrek.get("ash") == "7"
-              and bt_rek >= bt_out2 - 0.05 and bt_rek <= bt_out2 + 2.0 and float(tfrek.get("end", "0")) > bt_out2 + 599.0,
-              f"bt {bt_out2:.2f} -> {bt_rek:.2f} burning={tfrek.get('burning')} ash={tfrek.get('ash')} end={tfrek.get('end')}")
+              and bt_rek >= bt_out2 - 0.05 and bt_rek <= bt_out2 + 2.0 and 0.0 <= age5 <= 15.0
+              and rekindle_end > bt_out2 + d5 - 20.0 and rekindle_end <= bt_rek + d5 + 1.0,
+              f"bt {bt_out2:.2f} -> {bt_rek:.2f} burning={tfrek.get('burning')} ash={tfrek.get('ash')} end={tfrek.get('end')} id={id5} duration={d5}")
         live.wait_for(lambda: float(live.title_fields().get("bt", "0")) >= bt_rek + 27.0, 12.0, "rekindled burn clock advances 27 s")
         live.f12_shot("live-12-rekindled.png")
         tf12 = live.title_fields()
@@ -761,7 +953,8 @@ def main() -> int:
         old_still = sum(1 for i in ash_before_rekindle if i in therm12 and therm12[i]["consumed"] and therm12[i]["burn"] >= 0.9999 and not therm12[i]["member"])
         check("rekindled_log_heats_and_burns_while_old_ash_is_not_resurrected",
               "phase=Burning" in live.title() and tf12.get("burning") == "1" and tf12.get("ash") == "7" and fresh5.get("member") and fresh5.get("heat", 0) > 0.8 and fresh5.get("burn", 0) > 0.03
-              and old_still == 7 and int(id4) in therm12 and therm12[int(id4)]["consumed"] and fire12.get("flames", 0) > 0 and fire12.get("fuelEnd", 0) > bt_out2 + 599.0,
+              and old_still == 7 and int(id4) in therm12 and therm12[int(id4)]["consumed"] and fire12.get("flames", 0) > 0
+              and rekindle_end - 0.6 <= fire12.get("fuelEnd", 0) <= rekindle_end + 0.6 and fire12.get("fuelEnd", 0) > bt_out2 + 300.0,
               f"fresh={fresh5} old_still_consumed={old_still} fire={fire12}")
         live.wait_for(lambda: "phase=BurnedOut" in live.title(), 45.0, "rekindled batch reaches BurnedOut")
         time.sleep(0.15)
@@ -769,24 +962,161 @@ def main() -> int:
         treq = live.title_fields()
         bt_out3 = float(treq.get("bt", "0"))
         live.record("burned-out-after-rekindle", title_fields=treq)
-        check("rekindled_batch_burns_out_after_its_own_ten_minute_horizon", "phase=BurnedOut" in live.title() and treq.get("burning") == "0" and treq.get("ash") == "8" and 598.5 <= (bt_out3 - bt_rek) <= 609.0
+        check("rekindled_batch_burns_out_after_its_own_mass_sized_horizon", "phase=BurnedOut" in live.title() and treq.get("burning") == "0" and treq.get("ash") == "8" and d5 - 20.0 <= (bt_out3 - bt_rek) <= d5 + 40.0
               and bt_out3 >= float(treq.get("end", "0")) - 0.05 and (bt_out3 - float(treq.get("end", "0"))) <= 8.0,
-              f"bt burnedOut {bt_out2:.2f} -> rekindle~{bt_rek:.2f} -> final {bt_out3:.2f} (delta {bt_out3 - bt_rek:.2f})")
+              f"bt burnedOut {bt_out2:.2f} -> rekindle~{bt_rek:.2f} -> final {bt_out3:.2f} (delta {bt_out3 - bt_rek:.2f}, id={id5} duration={d5})")
         therm13, fire13 = live.f12_thermals("live-13-burned-out-after-rekindle.png")
         check("second_burnout_has_eight_terminal_ash_logs_and_no_fire_sources",
               len([1 for v in therm13.values() if v["consumed"] and v["burn"] >= 0.9999 and not v["member"]]) == 8 and fire13.get("burning") == 0 and fire13.get("flames") == 0 and fire13.get("roots") == 0,
               f"consumed={sum(1 for v in therm13.values() if v['consumed'])} fire={fire13}")
 
-        # ---------------- R resets the whole world ----------------
+        # =====================================================================
+        # [gameplay] v0.2 gameplay — R reloads the RIGHT-HAND RACK only; it
+        # never resets the burning hearth / embers / clocks.  Then point-select
+        # three NON-default spares with the mouse, lay a new fire in the cold
+        # hearth (ReadyToIgnite -> Space -> Burning) and verify R during that
+        # burning phase keeps everything alive and keeps the clock running.
+        # =====================================================================
+        rtf0 = live.title_fields()
+        embers_before_r = float(rtf0.get("embers", "0"))
+        bt_before_r = float(rtf0.get("bt", "0"))
+        refill_mark = live.read_log().count("refill: rackSpares=")
         live.key(VK_R)
-        live.wait_title("phase=Gathering", 5.0, "reset to Gathering")
-        live.wait_title("asleep=15/15", 5.0, "reset world settled")
-        time.sleep(0.2)
-        live.f12_shot("live-14-after-reset.png")
-        rst = live.f12_poses("live-14-after-reset.png")
+        live.wait_for(lambda: live.read_log().count("refill: rackSpares=") > refill_mark, 5.0, "refill log line")
+        live.wait_title("asleep=15/15", 10.0, "recycled rack pile awake->settled")
+        time.sleep(0.3)
+        live.f12_shot("live-14-after-R-refill.png")
+        rst = live.f12_poses("live-14-after-R-refill.png")
+        rtherm, rfire = live.f12_thermals("live-14-after-R-refill.png")
         rtf = live.title_fields()
-        check("R_resets_to_fresh_15_log_world", "placed=0/3" in live.title() and len(rst) == 15 and all(p["sleeping"] for p in rst.values()) and rtf.get("burning") == "0" and rtf.get("ash") == "0" and float(rtf.get("bt", "9")) < 0.05,
-              live.title())
+        live.record("after-R-refill", title_fields=rtf, fire=rfire)
+        refill_line = [ln for ln in live.read_log().splitlines() if ln.startswith("refill: rackSpares=")][-1]
+        consumed_after_r = sorted(i for i, v in rtherm.items() if v["consumed"])
+        check("R_after_final_burnout_keeps_phase_clock_embers_and_terminal_ash",
+              rtf.get("phase") == "BurnedOut" and rtf.get("burning") == "0" and rtf.get("ash") == "3" and rtf.get("held") == "0"
+              and abs(float(rtf.get("bt", "0")) - bt_before_r) < 0.05 and bt_before_r > 900.0 and bt_before_r > bt_out2 + 300.0
+              and len(rst) == 15 and all(p["sleeping"] for p in rst.values())
+              and consumed_after_r == [13, 14, 15]
+              and all(rtherm[i]["burn"] >= 0.9999 and not rtherm[i]["member"] for i in (13, 14, 15))
+              and rfire.get("burning") == 0 and rfire.get("flames") == 0 and rfire.get("roots") == 0,
+              f"title={live.title()} consumed_after_R={consumed_after_r} fire={rfire} embers_before_R={embers_before_r}")
+        check("R_refill_reports_5_recycled_spent_rack_logs_and_a_full_rack_of_12",
+              "rackSpares=12" in refill_line and "recycled=5" in refill_line and "keptBurning=0" in refill_line and "ashLeft=0" in refill_line and rtf.get("rack") == "12",
+              refill_line[:320])
+        recycled_ids = [10, 11, 12, int(id4), int(id5)]
+        check("R_refill_revives_rack_origin_ash_as_fresh_spares_and_leaves_hearth_ash_in_place",
+              all(i not in rtherm or (not rtherm[i]["consumed"] and rtherm[i]["burn"] < 0.5) for i in recycled_ids)
+              and all(rst[i]["pos"][0] > 0.7 and rst[i]["inWorld"] and not rst[i]["held"] for i in range(1, 13))
+              and all(-0.46 < rst[i]["pos"][0] < 0.46 for i in (13, 14, 15)),
+              f"recycled={recycled_ids} consumed_after_R={consumed_after_r} rack_x={[round(rst[i]['pos'][0], 3) for i in (1, 4, 8, 11)]} ash_x={[round(rst[i]['pos'][0], 3) for i in (13, 14, 15)]}")
+        # the warm embers of the just-consumed rack logs were recycled, so only the old (now cold) hearth-origin ash is left
+        check("after_R_refill_only_cold_hearth_origin_ash_remains_as_ember_bed", float(rtf.get("embers", "9")) < 0.10 and rtf.get("rack") == "12",
+              f"embers={rtf.get('embers')} (cold < 0.10) rack={rtf.get('rack')}")
+
+        # ---- point-select three NON-default spares and lay a new fire on the cold hearth ----
+        # R keeps the phase at BurnedOut, so the camera is still the fire-hero close-up:
+        # the rack is the visible right-edge sliver.  Point at the hull that is really
+        # visible there (hovered id), click it (picked id == hovered id), throw it in;
+        # after each throw the view returns to hero and the next visible piece is picked.
+        new_ids = []
+        cold_attempts = 0
+        while len(new_ids) < 3 and cold_attempts < 8:
+            cold_attempts += 1
+            hid = live.pick_from_rack_hero(avoid=used_spare_ids)
+            used_spare_ids.add(int(hid))
+            hvh = live.last_hero_hover
+            live.aim_to(0.10, 0.05, timeout=4.0)
+            live.press(VK_RIGHT, 12)
+            live.press(VK_DOWN, 1)
+            time.sleep(0.15)
+            live.throw("space")
+            live.wait_for(lambda: live.title_fields().get("held") == "0", 4.0, f"cold-restart throw {hid} released")
+            expected = len(new_ids) + 1
+            try:
+                live.wait_title(f"placed={expected}/3 | settled={expected} |", 12.0, f"cold-restart fresh log {hid} landed+settled")
+            except AssertionError:
+                # A fresh log may bounce off the cold/heaped ash remnants and
+                # come to rest outside the hearth (asleep=15/15, placed stays
+                # unchanged).  Recover without resetting anything: R re-seats
+                # fresh rack-origin logs that are outside the hearth back onto
+                # the rack (keptHearth/ash/clocks untouched), then try another
+                # not-yet-selected spare.  This is recorded as an informational
+                # retry, not an extra named check, so the suite stays 46 checks.
+                tf_retry = live.title_fields()
+                if tf_retry.get("placed") != f"{len(new_ids)}/3" or tf_retry.get("held") != "0":
+                    raise
+                rec_mark = live.read_log().count("refill: rackSpares=")
+                live.key(VK_R)
+                live.wait_for(lambda: live.read_log().count("refill: rackSpares=") > rec_mark, 5.0, "cold-restart recovery refill log line")
+                live.wait_title("asleep=15/15", 10.0, "cold-restart recovery refill settle")
+                time.sleep(0.2)
+                live.record("cold-restart-retry", failed_id=hid, title=live.title())
+                continue
+            new_ids.append(hid)
+            check(f"point_select_cold_restart_pick_{len(new_ids)}_is_the_hovered_hero_sliver_spare", hid not in ("0", "") and int(hid) == hvh and hvh > 0,
+                  f"hovered={hvh} held={hid} phase={live.title_fields().get('phase')} attempts={cold_attempts}")
+            time.sleep(0.15)
+        if len(new_ids) != 3:
+            raise AssertionError(f"cold-restart could not place 3 fresh logs after {cold_attempts} attempts (placed={new_ids})")
+        live.wait_title("phase=ReadyToIgnite", 8.0, "cold hearth: 3 fresh settled logs reopen ignition")
+        trdy = live.title_fields()
+        live.record("cold-restart-ready", title_fields=trdy)
+        check("cold_restart_three_pointed_fresh_logs_open_ignition_again_after_R",
+              trdy.get("phase") == "ReadyToIgnite" and trdy.get("placed") == "3/3" and trdy.get("settled") == "3" and trdy.get("rack") == "9"
+              and trdy.get("burning") == "0" and trdy.get("ash") == "3" and abs(float(trdy.get("bt", "0")) - bt_before_r) < 0.05,
+              f"title={live.title()} fresh_ids={new_ids}")
+        live.f12_shot("live-15-cold-restart-ready.png")
+        trtherm, trfire = live.f12_thermals("live-15-cold-restart-ready.png")
+        check("cold_restart_f12_keeps_old_ash_terminal_and_counts_only_3_consumed",
+              sorted(i for i, v in trtherm.items() if v["consumed"]) == [13, 14, 15] and trfire.get("burning") == 0
+              and all((int(i) not in trtherm) or not trtherm[int(i)]["consumed"] for i in new_ids),
+              f"consumed={[i for i, v in trtherm.items() if v['consumed']]} fire={trfire} fresh_ids={new_ids} fresh_thermal_lines={[i for i in new_ids if int(i) in trtherm]}")
+        live.key(VK_SPACE)
+        live.wait_title("phase=Burning", 5.0, "cold-restart Space ignites the new pile")
+        time.sleep(0.35)
+        trestart = live.title_fields()
+        live.record("cold-restart-burning", title_fields=trestart)
+        check("Space_reignites_the_refilled_rack_into_Burning_without_resetting_the_world_clock",
+              trestart.get("phase") == "Burning" and trestart.get("burning") == "3" and trestart.get("ash") == "3" and trestart.get("rack") == "9"
+              and float(trestart.get("bt", "0")) >= bt_before_r - 0.05
+              and bt_before_r + 340.0 <= float(trestart.get("end", "0")) <= bt_before_r + 900.0,
+              f"title={live.title()}")
+        time.sleep(0.5)
+        live.f12_shot("live-16-cold-restart-burning.png")
+        tbt = live.title_fields()
+        tbtherm, tbfire = live.f12_thermals("live-16-cold-restart-burning.png")
+        check("new_fire_on_refilled_rack_heats_real_fresh_logs_while_old_ash_stays_dead",
+              tbt.get("phase") == "Burning" and tbfire.get("burning") == 3 and tbfire.get("consumed") == 3 and tbfire.get("roots", 0) > 0
+              and all(int(i) in tbtherm and tbtherm[int(i)]["member"] and not tbtherm[int(i)]["consumed"] and tbtherm[int(i)]["heat"] > 0.5 for i in new_ids)
+              and all(i in tbtherm and tbtherm[i]["consumed"] and tbtherm[i]["burn"] >= 0.9999 and not tbtherm[i]["member"] for i in (13, 14, 15)),
+              f"fire={tbfire} fresh={ {i: {k: tbtherm.get(int(i), {}).get(k) for k in ('member','consumed','heat','burn')} for i in new_ids} }")
+
+        # ---- R while this new fire is burning: clocks, burning logs and embers survive ----
+        tb_r = live.title_fields()
+        bt_b = float(tb_r.get("bt", "0"))
+        refill_mark2 = live.read_log().count("refill: rackSpares=")
+        live.key(VK_R)
+        live.wait_for(lambda: live.read_log().count("refill: rackSpares=") > refill_mark2, 5.0, "refill log line during fire 3")
+        time.sleep(0.45)
+        tb_a = live.title_fields()
+        refill_line2 = [ln for ln in live.read_log().splitlines() if ln.startswith("refill: rackSpares=")][-1]
+        live.record("R-during-burning", title_fields=tb_a, refill=refill_line2[:260])
+        bt_a = float(tb_a.get("bt", "0"))
+        check("R_during_burning_keeps_fire_embers_clocks_and_rack_state_intact",
+              tb_a.get("phase") == "Burning" and tb_a.get("burning") == "3" and tb_a.get("ash") == "3" and tb_a.get("rack") == "9"
+              and bt_b > bt_before_r and bt_a >= bt_b and bt_a < bt_b + 90.0
+              and "rackSpares=9" in refill_line2 and "recycled=0" in refill_line2 and "keptBurning=3" in refill_line2 and "unchanged=1" in refill_line2,
+              f"bt {bt_b:.2f} -> {bt_a:.2f} (paused at {bt_before_r:.2f}); refill={refill_line2[:220]}")
+        live.wait_for(lambda: float(live.title_fields().get("bt", "0")) >= bt_a + 24.0, 10.0, "third fire's clock keeps advancing after R")
+        tb_b2 = live.title_fields()
+        check("third_fire_keeps_burning_after_R_with_real_contact_roots_and_flames",
+              tb_b2.get("phase") == "Burning" and tb_b2.get("burning") == "3" and tb_b2.get("ash") == "3" and float(tb_b2.get("bt", "0")) > bt_a,
+              f"bt {bt_a:.2f} -> {tb_b2.get('bt')} burning={tb_b2.get('burning')} ash={tb_b2.get('ash')}")
+        selected = {id1, id2, id3, id4, id5} | set(new_ids)
+        non_default = {i for i in selected if i != "11"}
+        check("point_select_over_the_run_chose_many_distinct_spares_by_hover_raycast",
+              len(selected) >= 6 and len(non_default) >= 5 and all(x not in ("0", "") for x in selected),
+              f"distinct_point_selected_ids={sorted(selected, key=int)} non_default_excluding_11={len(non_default)}")
     except Exception as e:  # noqa: BLE001
         ok = False
         checks.append({"name": "exception", "pass": False, "detail": str(e)})

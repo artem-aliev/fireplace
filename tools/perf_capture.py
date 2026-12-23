@@ -1,15 +1,15 @@
-"""Deterministic capture driver for stage6-perf.
+"""Deterministic capture driver for perf.
 
-Runs the optimized stage6-perf exe (and, for a same-session 1440x810
-reference, the read-only stage6-final exe) and records exit code, wall time,
+Runs the optimized perf exe (and, for a same-session 1440x810
+reference, the read-only final exe) and records exit code, wall time,
 bytes, SHA-256 and the exact argv/env overrides in a manifest.
 
-Only writes under reports/stage6-perf/.
+Only writes under reports/perf/.
 
 Usage (from any cwd):
-  <bundled python> experiments/stage6-perf/tools/perf_capture.py --group perf-1600 --jobs 3
-  <bundled python> experiments/stage6-perf/tools/perf_capture.py --group perf-1440 --jobs 3
-  <bundled python> experiments/stage6-perf/tools/perf_capture.py --group ref-1440 --jobs 3
+  <bundled python> experiments/perf/tools/perf_capture.py --group perf-1600 --jobs 3
+  <bundled python> experiments/perf/tools/perf_capture.py --group perf-1440 --jobs 3
+  <bundled python> experiments/perf/tools/perf_capture.py --group ref-1440 --jobs 3
 """
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage6-perf"
-PERF_EXE = ROOT / "bin" / "FirelightStage6Perf.exe"
-REF_EXE = WS / "experiments" / "stage6-final" / "bin" / "FirelightStage6Final.exe"
+REPORT = WS / "reports" / "perf"
+PERF_EXE = ROOT / "bin" / "Firelight v0.2Perf.exe"
+REF_EXE = WS / "experiments" / "final" / "bin" / "Firelight v0.2Final.exe"
 
 
 def shot(name: str, state: str, w: int, h: int, extra: list[str] | None = None, env: dict | None = None) -> dict:

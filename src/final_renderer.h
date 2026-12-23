@@ -1,9 +1,9 @@
 #pragma once
 
-// Firelight Stage VII-gameplay — D3D11 renderer (merged perf + throw + fire/smoke + r2 light).
+// Firelight gameplay — D3D11 renderer (merged perf + throw + fire/smoke + r2 light).
 //
-// Stage IV adaptation of the Stage III-final renderer:
-//   * [stage5-splitwood] every live Jolt body is drawn from its own real split
+// 3D adaptation of the legacy renderer renderer:
+//   * [splitwood] every live Jolt body is drawn from its own real split
 //     log variant (4 OBJ meshes, 30.7k-46.8k tris, 3 material groups each)
 //     transformed by its full 3D quaternion pose (VSMain/PSMain);
 //   * the right-hand firewood rack boards are drawn as textured boxes with
@@ -34,21 +34,25 @@
 #include <vector>
 
 #include "final_frame.h"
+#include "startup_progress.h"
 
 using Microsoft::WRL::ComPtr;
 
 struct FinalRendererConfig {
     std::filesystem::path objPath;
-    // [stage5-splitwood] models directory holding the four split OBJ/MTL/maps.
+    // [splitwood] models directory holding the four split OBJ/MTL/maps.
     std::filesystem::path splitwoodDir;
     std::filesystem::path shaderPath;
     std::filesystem::path charPath;
     std::filesystem::path ashPath;
     int width = 1440;
     int height = 810;
-    // [stage7-portable] --software-render: skip hardware and use WARP.
+    // [portable] --software-render: skip hardware and use WARP.
     // (FIRELIGHT_FORCE_WARP=1 is checked inside FinalRenderer::init as well.)
     bool forceWarp = false;
+    // [shell] Optional startup progress sink (interactive GUI only;
+    // offscreen --capture leaves it null and takes the original inline path).
+    firelight::startup::ProgressSink* progress = nullptr;
 };
 
 // WIC helpers (shared with the game host for PNG output).
@@ -67,7 +71,7 @@ public:
     // Renders one frame and leaves the BGRA8 top-down pixels in pixels().
     void render(const GameRenderState& st);
 
-    // [stage4-perf] Live presentation path (all optional; the offscreen path above is unchanged).
+    // [perf] Live presentation path (all optional; the offscreen path above is unchanged).
     //   * DXGI flip-model swap chain created for `hwnd`; the composite pass writes straight
     //     into its back buffer, so there is no staging readback, no GDI+ per frame, no BitBlt.
     //   * `hudOverlayPixels` / `hudBasePixels`, when non-null, are full-frame top-down
@@ -96,12 +100,21 @@ public:
     // Projects a physics world point (metres, core coordinates) into the
     // 1600x900 logical UI canvas using the same matrix the shaders use.
     bool projectWorldToLogical(float x, float y, float z, float& lx, float& ly) const;
-    // Stage IV mouse aim: unprojects a logical-canvas pixel through the game
+    // 3D mouse aim: unprojects a logical-canvas pixel through the game
     // camera and intersects that ray with the horizontal plane y = planeY.
     // Returns false when the ray is parallel to / pointing away from the plane.
     bool screenToWorldPlane(float lx, float ly, float planeY, float& wx, float& wz) const;
+    // [gameplay] Point-select: unprojects a logical-canvas pixel through the
+    // SAME camera matrices into a world-space ray.  (ox,oy,oz) is the camera eye
+    // and (fx-ox, fy-oy, fz-oz) is the ray vector to the far plane; its length is
+    // the maximum distance tested by World::raycastLog(id, origin, vector, t).
+    bool screenToWorldRay(float lx, float ly, float& ox, float& oy, float& oz, float& fx, float& fy, float& fz) const;
     // World-space camera eye (metres) as used by the current frame.
     void cameraEye(float& x, float& y, float& z) const { x = eye_.x; y = eye_.y; z = eye_.z; }
+    // [gameplay] Re-evaluate the view-projection matrices for a framing
+    // BEFORE the next render (used by the live host so a pointer raycast made
+    // in the same tick uses exactly the camera that frame will present).
+    void prepareCameraForFrame(int viewMode) { updateCamera(viewMode); }
     // Screen-right (camera-horizontal) axis in world space, unit length, y = 0.
     // ArrowUp/Down pitch the held log about this axis.
     void cameraRight(float& x, float& y, float& z) const { x = camRight_.x; y = camRight_.y; z = camRight_.z; }
@@ -109,7 +122,7 @@ public:
     std::string gpuName;
     UINT featureLevel = 0;
     size_t vramMB = 0;
-    // [stage7-portable] D3D11 backend actually in use.  softwareRenderer is true only
+    // [portable] D3D11 backend actually in use.  softwareRenderer is true only
     // when the device was created with D3D_DRIVER_TYPE_WARP (forced or automatic fallback).
     bool softwareRenderer = false;
     bool softwareForced = false;         // forced by --software-render / FIRELIGHT_FORCE_WARP
@@ -123,7 +136,7 @@ public:
     size_t vertexCount = 0;
     std::string initLog;
 
-    // [stage4-perf] optional GPU pass timing (enabled by FIRELIGHT_PROFILE=1).
+    // [perf] optional GPU pass timing (enabled by FIRELIGHT_PROFILE=1).
     // Milliseconds for the latest frame whose timestamp queries resolved:
     //   0 env backdrop, 1 logs+rack, 2 legacy/volumetric fire, 3 bloom chain,
     //   4 composite, 5 composited copy to staging, 6 whole GPU frame.
@@ -135,13 +148,13 @@ public:
         ComPtr<ID3D11ShaderResourceView> albedo, normal, rough, ao;
     };
     struct Group { std::string material; UINT start = 0, count = 0; int kind = 0; };
-    // [stage5-splitwood] one geometry buffer set per real split-log variant.
+    // [splitwood] one geometry buffer set per real split-log variant.
     struct SplitMeshBuffers {
         ComPtr<ID3D11Buffer> vb, ib;
         std::vector<Group> groups;
         int triangles = 0;
         size_t vertices = 0;
-        size_t bufferVertices = 0;   // [stage7-visual] per-chunk duplicated vertex count
+        size_t bufferVertices = 0;   // [visual] per-chunk duplicated vertex count
         std::string name;
     };
 
@@ -152,7 +165,7 @@ private:
     ComPtr<ID3D11DeviceContext> ctx_;
     ComPtr<ID3D11VertexShader> vs_, bgVS_, rackVS_;
     ComPtr<ID3D11PixelShader> ps_, bgPS_, firePS_, legacyFirePS_, contactFirePS_, bloomPS_, compPS_, rackPS_;
-    // [stage3-env-final] fireplace environment backdrop (EnvPS, env_render.hlsl)
+    // [environment] fireplace environment backdrop (EnvPS, env_render.hlsl)
     ComPtr<ID3D11PixelShader> envPS_;
     ComPtr<ID3D11InputLayout> layout_, rackLayout_;
     ComPtr<ID3D11RasterizerState> rast_;
@@ -160,7 +173,7 @@ private:
     ComPtr<ID3D11BlendState> blendOpaque_, blendAdd_;
     ComPtr<ID3D11DepthStencilState> depthOn_, depthOff_, depthNoWrite_;
     ComPtr<ID3D11Buffer> vb_, ib_, cb_, flameCB_, bounceCB_, rackVB_;
-    // [stage4-perf] GPU timestamp queries (only created when profileGpu is true).
+    // [perf] GPU timestamp queries (only created when profileGpu is true).
     ComPtr<ID3D11Query> tsDisjoint_;
     std::vector<ComPtr<ID3D11Query>> tsMarks_;
     // Timestamp ring for the asynchronous live path (resolved when the driver reports the
@@ -189,7 +202,7 @@ private:
     ComPtr<ID3D11DepthStencilView> dsv_;
     ComPtr<ID3D11ShaderResourceView> depthSrv_;   // R32_FLOAT view of depthTex_, read by FirePS
     ComPtr<ID3D11ShaderResourceView> whiteSrv_, charSrv_, ashSrv_;
-    // [stage3-env-final] 18 CC0 material maps of env_render.hlsl, bound t6..t23 in pass 1 only
+    // [environment] 18 CC0 material maps of env_render.hlsl, bound t6..t23 in pass 1 only
     std::vector<ComPtr<ID3D11ShaderResourceView>> envSrvs_;
 
     // stage3-flame HDR pipeline (see firelight_render.hlsl / reports/stage3-flame).
@@ -212,7 +225,7 @@ private:
     std::vector<Group> groups_;
     std::vector<Material> splitMaterials_;
     SplitMeshBuffers splitMeshes_[4];
-    // [stage5-splitwood] VS b2: one tiny immutable CB per body slot (gDrawBody).
+    // [splitwood] VS b2: one tiny immutable CB per body slot (gDrawBody).
     // Drawing each body separately keeps its original slot for all GPU arrays.
     ComPtr<ID3D11Buffer> drawCB_[kFinalMaxBodies];
 

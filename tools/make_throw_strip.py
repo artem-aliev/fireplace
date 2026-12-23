@@ -1,10 +1,10 @@
-"""Compose the Stage VI before/after throw strips from real --capture frames.
+"""Compose the earlier before/after throw strips from real --capture frames.
 
-Run: py -3.12 experiments/stage6-throw/tools/make_throw_strip.py
-Inputs:  reports/stage6-throw/captures/{before,after}/throw1-steps{000,003,006,012,120}.png
-Outputs: reports/stage6-throw/strips/throw-strip-before-vs-after.png
-         reports/stage6-throw/strips/ready-before-after.png
-         reports/stage6-throw/strips/crops/{before,after}-tXX.png  (2x hearth crops)
+Run: py -3.12 experiments/throw/tools/make_throw_strip.py
+Inputs:  reports/throw/captures/{before,after}/throw1-steps{000,003,006,012,120}.png
+Outputs: reports/throw/strips/throw-strip-before-vs-after.png
+         reports/throw/strips/ready-before-after.png
+         reports/throw/strips/crops/{before,after}-tXX.png  (2x hearth crops)
 All pixels come from the real renderer captures; only cropping / integer scaling /
 labels are added.  No image synthesis.
 """
@@ -16,8 +16,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-CAP = WS / "reports" / "stage6-throw" / "captures"
-OUT = WS / "reports" / "stage6-throw" / "strips"
+CAP = WS / "reports" / "throw" / "captures"
+OUT = WS / "reports" / "throw" / "strips"
 CROPS = OUT / "crops"
 
 BEFORE = {
@@ -50,15 +50,15 @@ def make_strip() -> None:
     H = title_h + rows * row_h + 18
     sheet = Image.new("RGB", (W, H), (17, 14, 12))
     d = ImageDraw.Draw(sheet)
-    d.text((margin, 16), "FIRELIGHT  /  STAGE VI THROW  —  BEFORE vs AFTER", font=font(34, True), fill=(246, 224, 190))
+    d.text((margin, 16), "FIRELIGHT  /  earlier THROW  —  BEFORE vs AFTER", font=font(34, True), fill=(246, 224, 190))
     d.text((margin, 61), "deterministic --capture --state flight frames, log id 11, throw 1 of the scripted match; "
                          "times are fixed 1/60 s Jolt steps after release; real 1280x720 crops (no retouching)",
            font=font(18), fill=(193, 170, 142))
     f_head, f_small, f_cap = font(24, True), font(18), font(17)
     rowsDef = [
-        ("before", "BEFORE  ·  Stage V default", (240, 170, 140),
+        ("before", "BEFORE  ·  earlier default", (240, 170, 140),
          "forced spin: w = (-2.593, +6.134, -0.701) rad/s  |w| = 6.70   ·   v = (+0.009, +0.254, -1.336) m/s   ·   aim (0.10, 0.16), yaw 176°, pitch -8°"),
-        ("after", "AFTER  ·  Stage VI candidate (zero forced spin, gentle drop)", (255, 196, 122),
+        ("after", "AFTER  ·  earlier candidate (zero forced spin, gentle drop)", (255, 196, 122),
          "tiny deterministic dither: w = (+0.137, +0.081, -0.011) rad/s  |w| = 0.16   ·   v = (+0.386, +0.099, -0.066) m/s   ·   aim (0.10, 0.05), yaw 96°, pitch -8°"),
     ]
     for r, (sub, head, color, stats) in enumerate(rowsDef):
@@ -98,11 +98,11 @@ def make_ready() -> None:
     H = title_h + head_h + th + cap_h + 16
     sheet = Image.new("RGB", (W, H), (17, 14, 12))
     d = ImageDraw.Draw(sheet)
-    d.text((margin, 16), "FIRELIGHT  /  STAGE VI THROW  —  READY TO IGNITE", font=font(34, True), fill=(246, 224, 190))
+    d.text((margin, 16), "FIRELIGHT  /  earlier THROW  —  READY TO IGNITE", font=font(34, True), fill=(246, 224, 190))
     d.text((margin, 61), "three scripted throws settled in the hearth, deterministic --capture --state ready, 1280x720, seed 7", font=font(18), fill=(193, 170, 142))
     for i, (sub, label, color, stats) in enumerate((
-        ("before", "BEFORE · Stage V default", (240, 170, 140), "final |axis.z|: id10 0.44 · id11 0.08 · id12 0.43   (6.25 rad/s forced yaw spin)"),
-        ("after", "AFTER · Stage VI candidate", (255, 196, 122), "final |axis.z|: id10 0.27 · id11 0.59 · id12 0.00   (|axis.y| 0.04 · 0.06 · 0.12; gentle zero-spin drop)"),
+        ("before", "BEFORE · earlier default", (240, 170, 140), "final |axis.z|: id10 0.44 · id11 0.08 · id12 0.43   (6.25 rad/s forced yaw spin)"),
+        ("after", "AFTER · earlier candidate", (255, 196, 122), "final |axis.z|: id10 0.27 · id11 0.59 · id12 0.00   (|axis.y| 0.04 · 0.06 · 0.12; gentle zero-spin drop)"),
     )):
         x = margin + i * (tw + gap)
         d.text((x, title_h + 6), label, font=font(24, True), fill=color)

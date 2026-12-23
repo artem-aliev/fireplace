@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""[stage9-final] Re-pin the four modified runtime HLSL files in pack_assets.py.
+"""Re-pin the four modified runtime HLSL files in pack_assets.py.
 
-The asset packer verifies every runtime file against the stage6-final inventory
-(artifacts/runtime-bundle.json) and pins size/SHA-256 of the four shaders that
-Stage VIII / Stage IX intentionally modify: firelight_render.hlsl,
-log_burn_char.hlsl, contact_fire.hlsl (stage8 pins) and env_render.hlsl
-(stage9-facade).  After a deliberate shader edit this helper rewrites
-EXPECTED_MODIFIED and the derived EXPECTED_SNAPSHOT_PAYLOAD_BYTES (inventory
-payload minus the inventory sizes of those four files plus their new sizes).
+The asset packer verifies every runtime file against the inventory
+(artifacts/runtime-bundle.json; v0.2 hashes after comment-only cleanup) and
+pins size/SHA-256 of the four feature-modified shaders: firelight_render.hlsl,
+log_burn_char.hlsl, contact_fire.hlsl and env_render.hlsl.  After a deliberate
+shader edit this helper rewrites EXPECTED_MODIFIED and the derived
+EXPECTED_SNAPSHOT_PAYLOAD_BYTES (the other 50 runtime files' payload plus the
+four new sizes).  Update the inventory entries and EXPECTED_INVENTORY_* too if
+you intend a new inventory baseline.
 It is for deliberate re-pins only; the packer itself stays strict.
 Idempotent; prints the new pins.
 """
@@ -18,10 +19,10 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 PACK = PROJECT / "scripts" / "pack_assets.py"
-# inventory payload (94,597,933 B) minus the inventory sizes of the four
-# modifiable shaders (62,394 + 29,716 + 18,560 + 42,596 = 153,266 B) = bytes of
-# the other 50 untouched runtime files.  constant across edits.
-OTHER_PAYLOAD = 94_597_933 - (62_394 + 29_716 + 18_560 + 42_596)
+# bytes of the other 50 runtime files (unchanged by shader-only edits):
+# v0.2 inventory total 94,635,140 B minus the current sizes of the four
+# modifiable shaders.
+OTHER_PAYLOAD = 94444615
 NAMES = ["src/firelight_render.hlsl", "src/log_burn_char.hlsl", "src/contact_fire.hlsl", "src/env_render.hlsl"]
 PAT = re.compile(r'"(src/[a-z_]+\.hlsl)": \(([\d_]+), "([0-9a-f]{64})"\)')
 

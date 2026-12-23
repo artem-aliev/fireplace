@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stage7-final QA harness (stdlib only; run with py -3.12 or the bundled Python).
+"""v0.1 QA harness (stdlib only; run with py -3.12 or the bundled Python).
 
 What it does
   * copies ONLY bin/Firelight.exe into a clean isolated directory and runs it with an
@@ -9,8 +9,8 @@ What it does
     corrupt cache self-repair, concurrent first-run extraction, and two fatal error paths
     (missing override tree; no writable cache location);
   * renders the 1600x900 hardware-GPU reference matrix from the isolated exe and checks
-    exact PNG SHA-256 against the accepted stage7-final frames (the Stage VII gameplay
-    timeline hashes equal the accepted reports/stage7-gameplay captures);
+    exact PNG SHA-256 against the accepted v0.1 frames (the earlier gameplay
+    timeline hashes equal the accepted reports/gameplay captures);
   * renders forced-WARP, simulated-automatic-no-GPU and --software-render frames;
   * asserts that nothing besides Firelight.exe was created next to the exe.
 
@@ -33,12 +33,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
-REPORT = WORKSPACE / "reports" / "stage7-final"
+REPORT = WORKSPACE / "reports" / "v0.1"
 QA = ROOT / "qa"
 
-# Accepted stage7-final 1600x900 reference captures (hardware GPU).
+# Accepted v0.1 1600x900 reference captures (hardware GPU).
 # Timeline states (burning 000/060/180/360/540, burned 600, refuel 620, rekindle 630)
-# are byte-identical to the accepted reports/stage7-gameplay/captures frames.
+# are byte-identical to the accepted reports/gameplay/captures frames.
 EXPECTED_HW = {
     "hw-ready-1600x900": "4ac72dbb609bc54a9d2fa7f24a20eb4743360a3a703f6d18d7a3a1a73605892d",
     "hw-bt2.5-1600x900": "cb63d9cea9ccfe83267d2c230d5e434fa794fbf0c51f9d677408e51886f92cf6",

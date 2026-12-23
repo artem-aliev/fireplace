@@ -1,14 +1,14 @@
-"""Deterministic Stage VI-final capture matrix (offscreen D3D11 + Jolt).
+"""Deterministic earlier-final capture matrix (offscreen D3D11 + Jolt).
 
 Run from the workspace root:
-    py -3.12 experiments/stage6-final/scripts/capture_final.py --group final --jobs 3
-    py -3.12 experiments/stage6-final/scripts/capture_final.py --group baseline --jobs 3
+    py -3.12 experiments/final/scripts/capture_final.py --group final --jobs 3
+    py -3.12 experiments/final/scripts/capture_final.py --group baseline --jobs 3
 
 `final` captures the merged executable's state frames, exact A/B repeats and
 same-exe isolation frames (CF_SMOKE=0 for smoke; zero new-light flux falls back
-to the Stage V particle lights for light-only deltas). `baseline` runs the
-untouched Stage V default exe with the same state arguments. Every output and
-log goes under reports/stage6-final/.
+to the earlier particle lights for light-only deltas). `baseline` runs the
+untouched earlier default exe with the same state arguments. Every output and
+log goes under reports/final/.
 """
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage6-final"
-FINAL_EXE = ROOT / "bin" / "FirelightStage6Final.exe"
-BASE_EXE = WS / "experiments" / "stage5-final" / "bin" / "FirelightStage5Candidate.exe"
+REPORT = WS / "reports" / "final"
+FINAL_EXE = ROOT / "bin" / "Firelight v0.2Final.exe"
+BASE_EXE = WS / "experiments" / "final" / "bin" / "Firelight v0.2Candidate.exe"
 
 
 def state_args(state: str, w: int, h: int) -> list[str]:
@@ -86,7 +86,7 @@ def main() -> int:
     if not FINAL_EXE.exists() and any(g == "final" for g, *_ in jobs):
         raise SystemExit(f"missing final exe: {FINAL_EXE}")
     if not BASE_EXE.exists() and any(g == "baseline" for g, *_ in jobs):
-        raise SystemExit(f"missing Stage V baseline exe: {BASE_EXE}")
+        raise SystemExit(f"missing earlier baseline exe: {BASE_EXE}")
 
     def run_one(job):
         group, name, extra, overrides = job

@@ -1,4 +1,4 @@
-# stage9-collapse fast iteration helper: recompile src/stage4_physics.cpp (Jolt defs as in
+# collapse fast iteration helper: recompile src/stage4_physics.cpp (Jolt defs as in
 # build.ps1) + tests/drop_probe.cpp and relink them with the existing obj/final_session.obj into
 # bin/drop_probe.exe.  The shipped deliverable is always produced by build.ps1 (clean).
 param([switch]$NoPhysics, [switch]$NoProbe)

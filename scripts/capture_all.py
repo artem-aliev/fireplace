@@ -1,9 +1,9 @@
-"""Deterministic Stage V-final capture set (offscreen, D3D11 + Jolt + splitwood).
+"""Deterministic earlier-final capture set (offscreen, D3D11 + Jolt + splitwood).
 
 Usage:
-    py -3.12 experiments/stage5-final/scripts/capture_all.py [--outdir DIR] [--logdir DIR] [--jobs N]
+    py -3.12 experiments/final/scripts/capture_all.py [--outdir DIR] [--logdir DIR] [--jobs N]
 
-Runs experiments/stage5-final/bin/FirelightStage5Candidate.exe once per state and
+Runs experiments/final/bin/Firelight v0.2Candidate.exe once per state and
 checks exit code 0.  All frames are deterministic: same args -> same PNG.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
-EXE = ROOT / "bin" / "FirelightStage5Candidate.exe"
+EXE = ROOT / "bin" / "Firelight v0.2Candidate.exe"
 
 SHOTS = [
     ("cap-empty-1600x900.png", ["--state", "empty", "--width", "1600", "--height", "900"]),
@@ -37,8 +37,8 @@ SHOTS = [
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--outdir", default=str(WORKSPACE / "reports" / "stage5-final" / "artifacts" / "final"))
-    ap.add_argument("--logdir", default=str(WORKSPACE / "reports" / "stage5-final" / "logs"))
+    ap.add_argument("--outdir", default=str(WORKSPACE / "reports" / "final" / "artifacts" / "final"))
+    ap.add_argument("--logdir", default=str(WORKSPACE / "reports" / "final" / "logs"))
     ap.add_argument("--only", default="")
     ap.add_argument("--determinism", action="store_true", help="render ready twice into _det-a/_det-b and compare")
     ap.add_argument("--jobs", type=int, default=1, help="parallel capture processes (1..4); outputs are independent/deterministic")

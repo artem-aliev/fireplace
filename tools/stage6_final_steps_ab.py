@@ -1,6 +1,6 @@
 """Historical r1 quality A/B for the integration-only default change CF_STEPS 56 -> 44.
 
-Run: py -3.10 experiments/stage6-final/tools/stage6_final_steps_ab.py
+Run: py -3.10 experiments/final/tools/stage6_final_steps_ab.py
 Reference = archive-r1/reference-cf56 (r1-light merged build default 56).
 Candidate = captures/r1-merged (r1-light merged build default 44).
 This isolates the sampling change on the r1 light calibration; r2 only changes light
@@ -17,7 +17,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 WS = HERE.parents[2]
-REPORT = WS / "reports" / "stage6-final"
+REPORT = WS / "reports" / "final"
 REF = REPORT / "archive-r1" / "reference-cf56"
 FINAL = REPORT / "captures" / "r1-merged"
 OUT = REPORT / "archive-r1" / "steps-44-vs-56.json"

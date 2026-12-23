@@ -1,6 +1,6 @@
 // =============================================================================
 // Firelight — log_burn_char.hlsl  (SM 5.0 / Direct3D 11, self-contained include)
-// STAGE III CHAR REALISM VARIANT (experiments/stage3-final ONLY).
+// CHAR REALISM VARIANT (legacy renderer only).
 // Derived from the shared asset assets/log_model/log_burn.hlsl
 // (sha256 79d7f5ca9bc27842…, unchanged).  The shared asset stays the reference;
 // this copy changes only the burn / char / ash / ember response of the log pass:
@@ -14,8 +14,8 @@
 // Deterministic pure function of the inputs (no time history, no wall clock).
 //
 // CPU twin: assets/log_model/log_burn_ref.py  (same uint32 hash, same value
-// noise / FBM offsets, same 3D Voronoi warps, same widths/stages).
-// Preview evidence: reports/log-model/burn_stages.png (rendered by the twin).
+// noise / FBM offsets, same 3D Voronoi warps, same widths/levels).
+// Preview evidence: the burn progression sheet under reports/log-model/ (rendered by the twin).
 //
 // NOT a heat solver.  A local "burn" state b(P) is produced from a heated
 // contact mask (underside / end faces / hotspots) and a global progress 0..1;
@@ -62,12 +62,12 @@ struct FLBInput {
     float  kind;        // 0 bark, 1 end grain, 2 chipped/bare wood
     float3 charTexel;   // optional linear charred-wood albedo (0,0,0 -> procedural)
     float3 ashTexel;    // optional linear ash albedo colour   (0,0,0 -> procedural)
-    // ---- stage3 char realism additions (filled by PSMain from the host frame) ----
+    // ---- legacy char realism additions (filled by PSMain from the host frame) ----
     float  heat;        // 0..1 body heat from the host thermal state
     float  under;       // 0..1 WORLD-space underside factor of this pixel (1 = bottom)
     float  downN;       // 0..1 WORLD-space down-facing normal factor
     float  species;     // species tint index 0..6 (rounded; slight hue only)
-    // [stage9-char] hot-contact exposure 0..1 from the Jolt contact cache:
+    // [char] hot-contact exposure 0..1 from the Jolt contact cache:
     // sum of the real (hot) contact patches' seam + halo kernels around this
     // pixel, broken up along the fibres.  0 = no hot contact reach, 1 = at a
     // burning seam.  Filled by PSMain from gBodyContact * gBodyContactHeat.
@@ -259,7 +259,7 @@ float flbReliefHeight(float3 P, int kind, float b, uint seed, float cscale) {
     float plateMacro = smoothstep(0.0, 0.12, dMacro);
     float charM = smoothstep(0.34, 0.68, b);
     float grain = flbFbm3(P * float3(42.0, 186.0, 186.0) + 3.7, seed + 59u, 4);
-    // stage3-char: the high-frequency grain / ash relief terms are dropped (they made
+    // char: the high-frequency grain / ash relief terms are dropped (they made
     // broad char / ash areas sparkle as 1-2 px "glitter" under the warm fire lights).
     // round2: relief is no longer flattened by the "late" gate as a whole -- the caller
     // damps the normal gradient by the actual ash coverage instead, so ash plates are
@@ -276,9 +276,9 @@ float flbReliefHeight(float3 P, int kind, float b, uint seed, float cscale) {
 // saturation / tone-curve result is rescaled to the pre-species luminance per pixel.
 // -----------------------------------------------------------------------------
 void flbSpeciesWood(float s, float3 albedo, out float3 wood, out float crackScale, out float roughBias) {
-    // inventory order (experiments/stage3-ui scene model):
+    // inventory order (experiments/legacy-ui scene model):
     // 0 alder, 1 oak, 2 birch, 3 aspen, 4 cherry, 5 ash, 6 plum.
-    // [stage4-polish] Round61 Visual QA: the prototype's species tints turned the
+    // [polish] Round61 Visual QA: the prototype's species tints turned the
     // rack into a pastel fruit tray (pink / olive / lavender / orange ends).  The
     // hue casts are now subtle, near-neutral warm-wood shifts; luminance stays
     // normalised so the overall exposure is unchanged.  Burned wood is still
@@ -339,7 +339,7 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
     // the bark by the caller), underside and down-facing surfaces, organic lobes.
     float affinity = saturate(contact * 0.92 + 0.30 * under + 0.12 * down
                             + 0.14 * (hot - 0.5) + 0.06 * (lobe - 0.5));
-    // [stage4-polish] the cut end-grain faces are the driest, most exposed wood:
+    // [polish] the cut end-grain faces are the driest, most exposed wood:
     // once a log is in the fire they toast, soot and char early instead of staying
     // clean pale discs while the bark around them burns.  Only kind 1 (end grain)
     // is affected and progress = 0 (unburned / ready states) is untouched.
@@ -352,8 +352,8 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
     // b is a smooth conversion DOSE (0..1), not a hard binary front.
     float burnDose = progress * coupling * (0.90 + 0.20 * lobe);
 
-    // ---- [stage9-char] spatially varying early char front -------------------------
-    // The stage7 "char veil" (smoothstep(0.015, 0.22, progress) * a body-wide
+    // ---- [char] spatially varying early char front -------------------------
+    // The earlier "char veil" (smoothstep(0.015, 0.22, progress) * a body-wide
     // dose) carbonised EVERY pixel of a log by ~60 s: the pile turned into one
     // uniform alligator-skin sheet while the real heat was still at the seams.
     // It is replaced here by a FRONT that starts where the Jolt contacts are
@@ -428,10 +428,10 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
     float pulseF = flbFbm3(P * float3(21.0, 24.0, 21.0) + 9.1, seed + 53u, 4);
     float grain = flbFbm3(P * float3(42.0, 186.0, 186.0) + 3.7, seed + 59u, 4);
 
-    // stage masks: soft toast -> char bands (accepted round1), late ash rebuilt as plates
+    // burn masks: soft toast -> char bands (accepted round1), late ash rebuilt as plates
     float up = saturate(1.0 - 2.0 * down);                 // world top-facing
     float downF = saturate(1.0 - up);
-    // [stage9-char] the oven-browning dose above is no longer confined to the
+    // [char] the oven-browning dose above is no longer confined to the
     // hot-contact lobes, so the browning response is lifted from (0.50 + 0.50*
     // affinity) to (0.72 + 0.28*affinity): exposed top wood now turns a clear
     // warm brown instead of staying pale cream while the seams char.
@@ -555,7 +555,7 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
         float hz = flbReliefHeight(P + float3(0.0, 0.0, eps), kind, b, seed, crackScale);
         float3 grad = float3(hx - h0, hy - h0, hz - h0) / eps;
         grad -= N * dot(grad, N);
-        // stage3-char: bound the crack slope.  The finite-difference gradient of a
+        // char: bound the crack slope.  The finite-difference gradient of a
         // 1-px fissure is huge; left unbounded it flips the normal at every crack and
         // turns broad char into a sparkling honeycomb under the fire lights.
         float gl = length(grad);

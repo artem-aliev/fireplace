@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""stage8-burnfix report: parse deterministic capture logs + images.
+"""burn geometry report: parse deterministic capture logs + images.
 
-Reads reports/stage8-burnfix/captures/<name>.png and
-reports/stage8-burnfix/logs/captures/<name>.log and writes (only under the
-stage8-burnfix reports tree) summary.json, timeline sheets and a text table.
+Reads reports/burn geometry/captures/<name>.png and
+reports/burn geometry/logs/captures/<name>.log and writes (only under the
+burn geometry reports tree) summary.json, timeline sheets and a text table.
 
 Usage (needs Pillow + numpy; use the bundled runtime python):
-  <bundled-python> experiments/stage8-burnfix/tools/burnfix_report.py [--prefix burning-sweep]
+  <bundled-python> experiments/burn geometry/tools/burnfix_report.py [--prefix burning-sweep]
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 WS = Path(__file__).resolve().parents[3]
-REP = WS / "reports" / "stage8-burnfix"
+REP = WS / "reports" / "burn geometry"
 
 BURN_TIMELINE = [
     ("burning-000", "0 s  burn 0.00"),

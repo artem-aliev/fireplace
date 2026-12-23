@@ -1,4 +1,4 @@
-"""Parallel deterministic capture batch for the stage6-fire experiment.
+"""Parallel deterministic capture batch for the fire experiment.
 
 Usage:
     python capture_fire.py --exe PATH --outdir DIR --logdir DIR --prefix base \

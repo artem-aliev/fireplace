@@ -1,7 +1,7 @@
-"""Compose the Stage V final contact sheet from real deterministic captures.
+"""Compose the earlier final contact sheet from real deterministic captures.
 
-Run: py -3.10 experiments/stage5-final/tools/make_contact_sheet.py
-Writes reports/stage5-final/stage5-contact-sheet.png and a rack close-up.
+Run: py -3.10 experiments/final/tools/make_contact_sheet.py
+Writes reports/final/stage5-contact-sheet.png and a rack close-up.
 No image synthesis: all tiles are the renderer's own final PNGs, downscaled only.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-REP = WS / "reports" / "stage5-final"
+REP = WS / "reports" / "final"
 FINAL = REP / "artifacts" / "final"
 OUT = REP / "stage5-contact-sheet.png"
 
@@ -47,8 +47,8 @@ def main() -> int:
     H = title_h + rows * row_h + 46
     sheet = Image.new("RGB", (W, H), (18, 14, 12))
     d = ImageDraw.Draw(sheet)
-    d.text((margin, 24), "FIRELIGHT  /  STAGE V CANDIDATE", font=font(38, True), fill=(246, 224, 190))
-    d.text((margin, 70), "integrated splitwood geometry + Jolt convex hulls + contact-rooted fire + Stage IV-perf presentation  |  1600x900 unless noted", font=font(20), fill=(193, 170, 142))
+    d.text((margin, 24), "FIRELIGHT  /  earlier CANDIDATE", font=font(38, True), fill=(246, 224, 190))
+    d.text((margin, 70), "integrated splitwood geometry + Jolt convex hulls + contact-rooted fire + 3D-perf presentation  |  1600x900 unless noted", font=font(20), fill=(193, 170, 142))
     f_title, f_cap = font(23, True), font(17)
     for i, (fn, title, caption) in enumerate(TILES):
         r, c = divmod(i, cols)
@@ -61,7 +61,7 @@ def main() -> int:
         d.rectangle([x - 1, y - 1, x + tw, y + th], outline=(84, 64, 49), width=1)
         d.text((x + 4, y + th + 9), title, font=f_title, fill=(255, 195, 120))
         d.text((x + 4, y + th + 38), caption, font=f_cap, fill=(205, 190, 172))
-    d.text((margin, H - 34), "All tiles are actual deterministic frames from experiments/stage5-final/bin/FirelightStage5Candidate.exe. No independent Visual-QA verdict is claimed.", font=font(17), fill=(150, 132, 113))
+    d.text((margin, H - 34), "All tiles are actual deterministic frames from experiments/final/bin/Firelight v0.2Candidate.exe. No independent Visual-QA verdict is claimed.", font=font(17), fill=(150, 132, 113))
     sheet.save(OUT, optimize=True)
     print("wrote", OUT, sheet.size, OUT.stat().st_size)
 
@@ -72,7 +72,7 @@ def main() -> int:
     close = crop.resize((1644, 810), Image.Resampling.LANCZOS)
     cd = ImageDraw.Draw(close)
     cd.rectangle([0, 0, 1644, 45], fill=(18, 14, 12))
-    cd.text((14, 8), "Stage V full splitwood rack: 12 bodies, all four real split variants visible, with wedge endgrain, bark arcs and cleaved faces", font=font(22, True), fill=(246, 224, 190))
+    cd.text((14, 8), "earlier full splitwood rack: 12 bodies, all four real split variants visible, with wedge endgrain, bark arcs and cleaved faces", font=font(22, True), fill=(246, 224, 190))
     close_path = REP / "stage5-rack-closeup.png"
     close.save(close_path, optimize=True)
     print("wrote", close_path, close.size, close_path.stat().st_size)

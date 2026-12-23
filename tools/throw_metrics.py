@@ -1,7 +1,7 @@
-"""Collect the Stage VI throw-fall measurements into one JSON + Markdown table.
+"""Collect the earlier throw-fall measurements into one JSON + Markdown table.
 
-Run: py -3.12 experiments/stage6-throw/tools/throw_metrics.py
-Reads only files in reports/stage6-throw/ (probe output, capture logs, live logs).
+Run: py -3.12 experiments/throw/tools/throw_metrics.py
+Reads only files in reports/throw/ (probe output, capture logs, live logs).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 WS = Path(__file__).resolve().parents[3]
-REP = WS / "reports" / "stage6-throw"
+REP = WS / "reports" / "throw"
 OUT = REP / "artifacts"
 CAM_RIGHT = (0.997564, 0.0, -0.069756)
 
@@ -148,9 +148,9 @@ def main():
     before = parse_probe(REP / "probe-baseline.txt")
     after = parse_probe(REP / "probe-final.txt")
     data = {
-        "note": "Stage VI throw-fall: baseline = stage5-final snapshot, after = experiments/stage6-throw final. Angles in degrees, w in rad/s, v in m/s; 60 Hz fixed steps.",
+        "note": "earlier throw-fall: baseline = final snapshot, after = experiments/throw final. Angles in degrees, w in rad/s, v in m/s; 60 Hz fixed steps.",
         "baseline_probe": before, "after_probe": after,
-        "live_baseline_vsync": live_throw_summary(WS / "reports/stage5-final/live/final-vsync-logs/live-e2e-exe.log", True),
+        "live_baseline_vsync": live_throw_summary(WS / "reports/final/live/final-vsync-logs/live-e2e-exe.log", True),
         "live_after": live_throw_summary(REP / "live-logs/primary/live-e2e-exe.log", False),
     }
     (OUT / "throw-metrics.json").write_text(json.dumps(data, indent=2), encoding="utf-8")

@@ -1,19 +1,19 @@
-"""Objective checks for the merged Stage VI-final executable.
+"""Objective checks for the merged earlier-final executable.
 
 Run with the numpy/Pillow Python:
-    py -3.10 experiments/stage6-final/tools/stage6_final_metrics.py
+    py -3.10 experiments/final/tools/stage6_final_metrics.py
 
-Reads only reports/stage6-final captures and writes artifacts/metrics.json.
+Reads only reports/final captures and writes artifacts/metrics.json.
 All arithmetic is on displayed sRGB 8-bit PNG values; Y' = Rec.709 luma (0..255).
 
 Sections:
   * clipping    - full frame and projected firebox ROI: any channel >=254,
                   Y'>=240, all channels >=250 (plus max/p99.9/mean luma).
   * smoke       - final(default) - final(CF_SMOKE=0), isolating the plume.
-  * light_ablation - final(default) - final(zero new-light flux => Stage V
-                  particle-light fallback), isolating the Stage VI-light effect.
+  * light_ablation - final(default) - final(zero new-light flux => earlier
+                  particle-light fallback), isolating the earlier-light effect.
                   Per-ROI luminance/gradient/high-pass show whether it is local.
-  * baseline_ab - Stage V default exe vs merged final under the same state args.
+  * baseline_ab - earlier default exe vs merged final under the same state args.
   * determinism - independent repeat captures.
 """
 from __future__ import annotations
@@ -28,11 +28,11 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from fire_metrics import firebox_roi  # noqa: E402  (exact projected firebox ROI used by reports/stage6-fire)
+from fire_metrics import firebox_roi  # noqa: E402  (exact projected firebox ROI used by reports/fire)
 
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage6-final"
+REPORT = WS / "reports" / "final"
 CAP = REPORT / "captures" / "final"
 BASE = REPORT / "captures" / "baseline"
 OUT = REPORT / "artifacts" / "metrics.json"
@@ -140,7 +140,7 @@ def roi_metrics(rgb: np.ndarray, box: tuple[int, int, int, int]) -> dict:
 def compare_light(old_path: Path, new_path: Path) -> dict:
     b, a = load(old_path), load(new_path)
     out = {"before_png": old_path.name, "after_png": new_path.name,
-           "before": "same exe, FB_ROOT_FLUX=0 FB_TOP_FLUX=0 (Stage V particle-light fallback)",
+           "before": "same exe, FB_ROOT_FLUX=0 FB_TOP_FLUX=0 (earlier particle-light fallback)",
            "after": "merged final defaults (new contact-rooted bounce lights)", "rois": {}}
     for name, box in ROIS.items():
         mb, ma = roi_metrics(b, box), roi_metrics(a, box)
@@ -151,7 +151,7 @@ def compare_light(old_path: Path, new_path: Path) -> dict:
     clip_b, clip_a = clip_stats(b), clip_stats(a)
     out["clip_before"] = clip_b
     out["clip_after"] = clip_a
-    # Firebox interior as a single aggregate ROI (projected box from stage6-fire).
+    # Firebox interior as a single aggregate ROI (projected box from fire).
     h, w = b.shape[:2]
     x0, y0, x1, y1 = firebox_roi(w, h)
     yb, ya = lum(b)[y0:y1, x0:x1], lum(a)[y0:y1, x0:x1]
@@ -229,7 +229,7 @@ def baseline_ab(base_path: Path, final_path: Path) -> dict:
 
 
 def main() -> int:
-    res: dict = {"note": "Displayed sRGB 8-bit PNGs, Y'=Rec.709 luma 0..255. Final = experiments/stage6-final/bin/FirelightStage6Final.exe.",
+    res: dict = {"note": "Displayed sRGB 8-bit PNGs, Y'=Rec.709 luma 0..255. Final = experiments/final/bin/Firelight v0.2Final.exe.",
                  "clipping": {}, "smoke": {}, "light_ablation": {}, "baseline_ab": {}, "determinism": {}, "sha256": {}}
     core = {
         "ready-1600x900": "final-ready-1600x900.png",
@@ -285,14 +285,14 @@ def main() -> int:
     print("\n== SMOKE (final default - final no-smoke) ==")
     for k, s in res["smoke"].items():
         print(f"{k:18s} affected>=2={s['affected_abs_dy_ge2_px']} (+>=2 {s['pos_dy_ge2_px']}, >=5 {s['pos_dy_ge5_px']}, >=10 {s['pos_dy_ge10_px']}, neg<=-2 {s['neg_dy_le_minus2_px']}) mean+={s.get('mean_dy_pos')} p95+={s.get('p95_dy_pos')} max+={s['max_pos_dy']} min={s['min_neg_dy']} bbox>=2={s.get('bbox_dy_ge2_xyxy')} meanFull={s['mean_dy_full_frame']}")
-    print("\n== LIGHT ABLATION (default vs zero-new-light Stage V fallback; same fire/smoke) ==")
+    print("\n== LIGHT ABLATION (default vs zero-new-light earlier fallback; same fire/smoke) ==")
     for k, l in res["light_ablation"].items():
         print(f"{k}: full meanY {l['rois']['full_frame']['before']['meanY']} -> {l['rois']['full_frame']['after']['meanY']} ({l['rois']['full_frame']['pct_change']['meanY']:+.2f}%) firebox {l['firebox_interior_meanY']} maxClipY={l['clip_after']['whole_frame']['max_y']} clipPass={l['clip_after']['pass']}")
         if k.startswith("bt5"):
             for name, rec in l["rois"].items():
                 b, a, pc = rec["before"], rec["after"], rec["pct_change"]
                 print(f"  {name:22s} meanY {b['meanY']:7.2f}->{a['meanY']:7.2f} ({pc['meanY']:+6.2f}%) grad {b['grad_mean']:7.3f}->{a['grad_mean']:7.3f} ({pc['grad_mean']:+6.2f}%) hpRMS {b['highpass_rms']:6.3f}->{a['highpass_rms']:6.3f} ({pc['highpass_rms']:+6.2f}%)")
-    print("\n== BASELINE A/B (Stage V default exe -> merged final) ==")
+    print("\n== BASELINE A/B (earlier default exe -> merged final) ==")
     for k, ab in res["baseline_ab"].items():
         bs, fs, d = ab["base_stats"], ab["final_stats"], ab["diff"]
         print(f"{k:18s} meanY {bs['whole_frame']['mean_y']:.3f}->{fs['whole_frame']['mean_y']:.3f} maxY {bs['whole_frame']['max_y']:.3f}->{fs['whole_frame']['max_y']:.3f} diffpx={d['differing_pct']:.2f}% changed>2={d['pct_changed_gt2']:.2f}% PSNR={d['psnr_db']}")

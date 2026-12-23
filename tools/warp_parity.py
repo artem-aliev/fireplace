@@ -1,7 +1,7 @@
-"""WARP-vs-hardware parity + clipping metrics for stage7-portable WARP captures.
+"""WARP-vs-hardware parity + clipping metrics for portable WARP captures.
 
 Run with the bundled QA Python (needs numpy + Pillow):
-    <bundled python> experiments/stage7-portable/tools/warp_parity.py --out reports/stage7-portable/artifacts/quality-warp-vs-hardware.json
+    <bundled python> experiments/portable/tools/warp_parity.py --out reports/portable/artifacts/quality-warp-vs-hardware.json
 
 For each pair: whole-frame metrics (PSNR, 8x8-luma SSIM8, max abs diff, changed
 pixels), the same metrics for the rendered scene region below the top HUD band
@@ -24,7 +24,7 @@ WS = ROOT.parents[1]
 sys.path.insert(0, str(HERE))
 from perf_verify import clip, load_rgb, pair, ssim8, yprime  # noqa: E402
 
-REPORT = WS / "reports" / "stage7-portable"
+REPORT = WS / "reports" / "portable"
 PAIRS = {
     "ready-warp-forced": ("hw-ready-1600x900.png", "warp-ready-1600x900.png"),
     "bt5.0-warp-forced": ("hw-bt5.0-1600x900.png", "warp-bt5.0-1600x900.png"),

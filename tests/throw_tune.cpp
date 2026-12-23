@@ -1,14 +1,14 @@
-// Firelight Stage IV polish — throw tuning helper (development tool).
+// Firelight 3D polish — throw tuning helper (development tool).
 // Runs the deterministic 3-throw script (same numbers as final_game.cpp
 // kScriptThrows) and prints the rest pose, the world-space log axis and an
 // "end-on-ness" score |axis.z| (1 = the butt faces the camera, 0 = the log
 // lies sideways across the view).  --live replays the PostMessage live script
 // (12 RIGHT + 1 DOWN / 2 UP / 3 UP relative to the picked orientation).
-// [stage6-throw] The Stage IV-polish forced yaw/tumble spin was removed; the
+// [throw] The 3D polish forced yaw/tumble spin was removed; the
 // logs are now held sideways (yaw 96) over the firebox and dropped gently.
 // NAME=value arguments remain inert.
 //
-// Usage: FirelightStage4ThrowTune.exe [--live] [--verbose]
+// Usage: Firelight v0.2ThrowTune.exe [--live] [--verbose]
 #include "../src/final_session.h"
 #include <cmath>
 #include <cstdio>
@@ -18,18 +18,18 @@
 #include <vector>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
-using firelight::stage4::Vec3;
+using firelight::world::LogPose;
+using firelight::world::Vec3;
 
 struct T { float x, z, yaw, pitch; };
-// [stage6-throw] sideways hold over the firebox, gentle zero-spin release.
+// [throw] sideways hold over the firebox, gentle zero-spin release.
 static const T kThrows[3] = { { 0.10f, 0.05f, 96.0f, -8.0f }, { -0.08f, 0.05f, 96.0f, 16.0f }, { -0.08f, 0.05f, 96.0f, 24.0f } };
 
 static Vec3 logAxis(const LogPose& p) {
-    // [stage6-throw] body +Y rotated by quaternion (x,y,z,w) = R(q) * (0,1,0).
-    // The Stage IV/V version of this helper computed R(q^-1) * (0,1,0) instead
+    // [throw] body +Y rotated by quaternion (x,y,z,w) = R(q) * (0,1,0).
+    // The 3D/V version of this helper computed R(q^-1) * (0,1,0) instead
     // (signs of the w terms swapped), i.e. the world->body image of +Y, which is
-    // NOT the log's world-space long axis.  Corrected here; the Stage VI probe
+    // NOT the log's world-space long axis.  Corrected here; the earlier probe
     // (tests/throw_fall_probe.cpp) uses GameSession::QRotate and agrees.
     const float qx = p.orientation.x, qy = p.orientation.y, qz = p.orientation.z, qw = p.orientation.w;
     return { 2.0f * (qx * qy - qw * qz), 1.0f - 2.0f * (qx * qx + qz * qz), 2.0f * (qy * qz + qw * qx) };
@@ -73,7 +73,7 @@ static Result run(bool verbose) {
 
 // Live PostMessage script: arrows are pressed RELATIVE to the picked orientation,
 // 12 RIGHT + 1 DOWN / 2 UP / 3 UP, aim targets (0.10,0.05), (-0.08,0.05),
-// (-0.08,0.05)  [stage6-throw: was 22 RIGHT, z 0.16/0.22].
+// (-0.08,0.05)  [throw: was 22 RIGHT, z 0.16/0.22].
 static Result runLive(bool verbose) {
     Result r;
     GameSession s; s.SetSeed(7.0f); s.SettleAll(800);

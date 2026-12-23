@@ -1,14 +1,14 @@
 {
   "schema": "firelight.runtime-bundle.v1",
-  "description": "Runtime shaders, meshes, and textures packed into the v0.1 single executable. Paths are relative to the repository root.",
+  "description": "Runtime shaders, meshes, and textures packed into the v0.2 single executable. Paths are relative to the repository root.",
   "notes": [
     "scripts/pack_assets.py verifies every file's byte count and SHA-256 against this inventory before packing.",
-    "The three gameplay/visual and Stage VIII shaders are also pinned directly in scripts/pack_assets.py; update both places deliberately if you change them.",
+    "The four modified runtime shaders are also pinned directly in scripts/pack_assets.py; update both places deliberately if you change them.",
     "Only files needed at runtime are listed here. Height maps, manifests, and asset-generation scripts remain in assets/ for provenance and contributors, but are not embedded."
   ],
   "summary": {
     "file_count": 54,
-    "payload_bytes": 94597933,
+    "payload_bytes": 94635140,
     "group_counts": {
       "shaders": 6,
       "splitwood_assets": 17,
@@ -20,43 +20,43 @@
       "path": "src/firelight_render.hlsl",
       "group": "shaders",
       "role": "main vertex/pixel shader; includes the next four HLSL files",
-      "bytes": 62394,
-      "sha256": "18b9b1b5f74e037e3aa650443f3295eed1b03b0650a26ce13cadf8a2358bbff7"
+      "bytes": 68965,
+      "sha256": "178d17dce5e8f4dddf771fd83f0eb82cfc75eaea312c714c91c4d31dd3752426"
     },
     {
       "path": "src/log_burn_char.hlsl",
       "group": "shaders",
       "role": "pyrolysis / char-burn lighting include",
-      "bytes": 29716,
-      "sha256": "c5041d968529bcc4805646d4ae76d8ed216c2068f58655b0f84934566e6dd7e0"
+      "bytes": 32694,
+      "sha256": "16db3a07ebfdfb810d97f74284c8204f2506c23309d70b9a823524ec72a2b881"
     },
     {
       "path": "src/legacy_fire.hlsl",
       "group": "shaders",
       "role": "legacy fire volume include (compiled; inactive while CF_MODE=1/contact path is selected)",
-      "bytes": 12710,
-      "sha256": "0fc7e538835968e4febd23a49dc9e551e7dde3ffcca90bfbea2ee878781e4c66"
+      "bytes": 12665,
+      "sha256": "a8a29930777fbcf20bdf24a0c71278e87bc6a7de046d046bd56c4799c02cafeb"
     },
     {
       "path": "src/contact_fire.hlsl",
       "group": "shaders",
       "role": "contact-rooted tongue + subtle smoke include",
-      "bytes": 18560,
-      "sha256": "11ea604b9012e1697a23cfa0b0c91ed3d84700ff8af9fec2b1e2e19cbb3daa85"
+      "bytes": 18460,
+      "sha256": "fda7aead815609204138d8ee92be2ed886222b46d7619f0431997a0fbf1c7b7e"
     },
     {
       "path": "src/env_render.hlsl",
       "group": "shaders",
       "role": "firebox / hearth environment + contact-bounce shading include",
-      "bytes": 42596,
-      "sha256": "3f8fa0813616d928974ad9f561c911549fb2812bc6c2e2795c28a030c3bd4d13"
+      "bytes": 70406,
+      "sha256": "c20c1c93b20230084fbd8eee95ab826d31a4feeb0768e14d6d8673e582b701fe"
     },
     {
       "path": "src/hud_overlay.hlsl",
       "group": "shaders",
       "role": "cached GDI+ HUD overlay shader",
-      "bytes": 1121,
-      "sha256": "ca7935fe7fc0e69503bd00ca3edee29d3d4568192234b755de974dd871ba9f03"
+      "bytes": 1114,
+      "sha256": "45fe34e3e938d9fdc89e251dbbc5a801615d8735290ae171d967d824a5567621"
     },
     {
       "path": "assets/splitwood/models/splitwood.mtl",

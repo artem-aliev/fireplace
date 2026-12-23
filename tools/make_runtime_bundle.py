@@ -1,13 +1,13 @@
-"""Write the Stage VI-final runtime bundle inventory with SHA-256 hashes.
+"""Write the earlier-final runtime bundle inventory with SHA-256 hashes.
 
-Run: py -3.10 experiments/stage6-final/tools/make_runtime_bundle.py
-Outputs reports/stage6-final/artifacts/runtime-bundle.json and runtime-bundle.txt.
+Run: py -3.10 experiments/final/tools/make_runtime_bundle.py
+Outputs reports/final/artifacts/runtime-bundle.json and runtime-bundle.txt.
 
 The inventory follows ResolvePaths()/FinalRenderer::init in the merged source and the
 resources actually loaded in logs/captures/final/final-bt5.0-1600x900.log:
   * one /MT game exe (Jolt statically linked; no bundled third-party DLLs),
   * the six HLSL files compiled at startup (firelight_render includes four of them),
-  * stage6-final's splitwood models/MTL/maps,
+  * final's splitwood models/MTL/maps,
   * the root assets/log_model files read by the log/rack materials, char/ash palettes
     and the 18 environment maps.
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-OUTDIR = WS / "reports" / "stage6-final" / "artifacts"
+OUTDIR = WS / "reports" / "final" / "artifacts"
 
 items: list[tuple[str, str, str]] = []
 
@@ -30,7 +30,7 @@ def add(group: str, path: str, role: str) -> None:
     items.append((group, path, role))
 
 
-add("game_exe", "experiments/stage6-final/bin/FirelightStage6Final.exe", "merged Stage VI final executable; /MT, no bundled DLLs")
+add("game_exe", "experiments/final/bin/Firelight v0.2Final.exe", "merged earlier final executable; /MT, no bundled DLLs")
 for name, role in [
     ("firelight_render.hlsl", "main vertex/pixel shader; includes the next four HLSL files"),
     ("log_burn_char.hlsl", "pyrolysis / char-burn lighting include"),
@@ -39,9 +39,9 @@ for name, role in [
     ("env_render.hlsl", "firebox / hearth environment + contact-bounce shading include"),
     ("hud_overlay.hlsl", "cached GDI+ HUD overlay shader"),
 ]:
-    add("shaders", f"experiments/stage6-final/src/{name}", role)
+    add("shaders", f"experiments/final/src/{name}", role)
 
-split = "experiments/stage6-final/assets/splitwood/models"
+split = "experiments/final/assets/splitwood/models"
 add("splitwood_assets", f"{split}/splitwood.mtl", "materials for the four split-log variants")
 for name in ("split_quarter_oak.obj", "split_quarter_ash.obj", "split_half_birch.obj", "split_kindling_birch.obj"):
     add("splitwood_assets", f"{split}/{name}", "real split-log mesh (rendered + convex-hull collision)")
@@ -92,10 +92,10 @@ def main() -> int:
         fs = [f for f in files if f["group"] == g]
         by_group[g] = {"count": len(fs), "bytes": sum(f["bytes"] for f in fs)}
     result = {
-        "entrypoint": "experiments/stage6-final/bin/FirelightStage6Final.exe",
+        "entrypoint": "experiments/final/bin/Firelight v0.2Final.exe",
         "workspace_relative_paths": True,
         "notes": [
-            "Copy the listed paths preserving their workspace-relative layout. The executable resolves the shaders/splitwood assets relative to experiments/stage6-final and the root log assets by walking up to the directory containing assets/log_model/log.obj.",
+            "Copy the listed paths preserving their workspace-relative layout. The executable resolves the shaders/splitwood assets relative to experiments/final and the root log assets by walking up to the directory containing assets/log_model/log.obj.",
             "Only system Windows/D3D11/DXGI/D3DCompiler/WIC/GDI+/shell libraries are needed; Jolt is statically linked (/MT).",
             "Not listed because the exe does not read them at runtime: src/*.cpp/.h, obj/, lib/, vendor/, tests/, tools/, scripts/, backups/, the splitwood manifest and two *_height.png maps (the renderer requests albedo/normal/roughness/ao only).",
         ],

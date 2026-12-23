@@ -1,9 +1,9 @@
-"""Stage IV visual-polish metrics (framing + image statistics), before vs after.
+"""3D visual-polish metrics (framing + image statistics), before vs after.
 
 Run with the bundled Python (Pillow + numpy):
-  <deps>/python.exe experiments/stage4-final/tools/polish_metrics.py
+  <deps>/python.exe experiments/final/tools/polish_metrics.py
 
-Writes reports/stage4-polish/metrics.json and prints a compact table.
+Writes reports/polish/metrics.json and prints a compact table.
 All numbers are measured from the actual deterministic PNGs (1600x900) and from
 the same projection model the renderer uses (tools/proj.py).
 """
@@ -22,9 +22,9 @@ WS = ROOT.parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from proj import Cam  # noqa: E402
 
-BEFORE_DIR = WS / "reports" / "stage4-final" / "artifacts"
-AFTER_DIR = WS / "reports" / "stage4-polish" / "artifacts"
-OUT = WS / "reports" / "stage4-polish" / "metrics.json"
+BEFORE_DIR = WS / "reports" / "final" / "artifacts"
+AFTER_DIR = WS / "reports" / "polish" / "artifacts"
+OUT = WS / "reports" / "polish" / "metrics.json"
 
 BEFORE_CAM = dict(az=4.0, el=16.0, dist=2.0, fov=31.0, tx=0.46, ty=0.25, zoom=0.68)
 WIDE_CAM = dict(az=2.0, el=15.0, dist=2.0, fov=31.0, tx=0.46, ty=0.25, zoom=0.86, offx=46.5396, offy=218.5090)
@@ -165,8 +165,8 @@ def throws() -> dict:
     it lies sideways across the view."""
     import re
     res: dict = {}
-    for tag, d in (("before", WS / "reports" / "stage4-final" / "logs" / "cap-ready-1600x900.log"),
-                   ("after", WS / "reports" / "stage4-polish" / "logs" / "cap-ready-1600x900.log")):
+    for tag, d in (("before", WS / "reports" / "final" / "logs" / "cap-ready-1600x900.log"),
+                   ("after", WS / "reports" / "polish" / "logs" / "cap-ready-1600x900.log")):
         rows = {}
         for ln in d.read_text(errors="replace").splitlines():
             m = re.search(r"pose id=\s*(\d+) pos=\(([^)]+)\) quat=\(([^)]+)\)", ln)

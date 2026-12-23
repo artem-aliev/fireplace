@@ -1,4 +1,4 @@
-"""Stage VI-fire measurements: fire area / brightness / silhouette edges / smoke pixels / clipping.
+"""earlier-fire measurements: fire area / brightness / silhouette edges / smoke pixels / clipping.
 
 Reads displayed sRGB 8-bit PNGs (RGBA captured frames with HUD).  The *fire-only*
 contribution is isolated by paired deterministic captures from the same exe:
@@ -241,7 +241,7 @@ def main() -> int:
     ap.add_argument("--res", default="1600x900,1920x1080")
     args = ap.parse_args()
     bd, ad = Path(args.base_dir).resolve(), Path(args.after_dir).resolve()
-    res = {"description": "stage6-fire metrics (sRGB 8-bit, Rec.709 luma)", "frames": {}}
+    res = {"description": "fire metrics (sRGB 8-bit, Rec.709 luma)", "frames": {}}
     for burn in args.burns.split(","):
         for r in args.res.split(","):
             w, h = [int(v) for v in r.split("x")]

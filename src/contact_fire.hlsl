@@ -1,5 +1,5 @@
 // =============================================================================
-// contact_fire.hlsl — [stage4-contactfire] contact-rooted volumetric fire.
+// contact_fire.hlsl — [contact fire] contact-rooted volumetric fire.
 //
 // The visible fire body is no longer the legacy final-v13 12-tongue volume
 // rigidly translated to the hearth-log centroid.  Every tongue here is rooted
@@ -8,7 +8,7 @@
 //   gRootPos[i]   = (x, y, z contact point [world m], W half-width [m])
 //   gRootData[i]  = (H tongue height [m], phase, intensity 0..1,
 //                    kind 0 = wood-wood, 1 = wood-hot floor)
-//                    [stage6-perf] the GPU cbuffer copy instead stores
+//                    [perf] the GPU cbuffer copy instead stores
 //                    1 / max(H, 0.01) in .w (kind is never read by this shader)
 //   gRootShape[i] = (leanX [m over full height], leanZ, speed,
 //                    sway amplitude [m])
@@ -23,11 +23,11 @@
 //     tongue base cannot slide off the seam;
 //   * erosion grows with height: a dense incandescent root in the V-gap
 //     between the two logs tears into cooler, translucent curls at the tip.
-// The ray is the normal Stage III/IV camera ray clamped at the log depth
+// The ray is the normal LEGACY/IV camera ray clamped at the log depth
 // (gSceneDepth), so logs still occlude fire behind them, and the arch-opening
 // mask (lfOpeningMask) keeps emission off the masonry.
 //
-// [stage6-fire] two changes (reports/stage6-fire/README.md):
+// [fire] two changes (reports/fire/README.md):
 //   * no hard radial truncation.  The old `core < -0.75` gate cut every tongue
 //     at an ellipse (rad = 1.75 r(h)); above h ~ 0.27 the erosion term is large
 //     enough for density to stay positive right up to that gate, which showed as
@@ -50,7 +50,7 @@
 // kCfRadialMax in final_renderer.cpp (the AABB is built from this reach).
 #define CF_RADIAL_MAX  2.45
 #define CF_RADIAL_FADE 1.15        // radial window starts fading here; density == 0 at CF_RADIAL_MAX
-// [stage6-perf] Rigorous upper bound of the radial profile below on h in [0,1]:
+// [perf] Rigorous upper bound of the radial profile below on h in [0,1]:
 //   f(h) = (1-h)^0.60 * (0.78 + 0.34 sin(pi min(1.08 h, 1))) <= 0.87134.
 // Used only for a conservative early-out; the exact formula is still evaluated
 // for every root that survives it, so the rendered density is unchanged.
@@ -63,7 +63,7 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
     int rootCount = (int)gRootParams.x;
     if (rootCount <= 0) return float3(0.0, 0.0, 0.0);
 
-    // [stage6-perf] The two-scale rising turbulence (same fields as final-v13
+    // [perf] The two-scale rising turbulence (same fields as final-v13
     // fireSample) is shared by all roots.  It used to be evaluated for every
     // march sample inside the enlarged AABB, even when the sample was not
     // inside any tongue.  It is now evaluated lazily, on the first root that
@@ -86,14 +86,14 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
         float W = max(rp.w, 0.005);
 
         // Height above the contact point, normalised by this tongue's height.
-        // [stage6-perf] .w is the CPU-precomputed 1 / max(H, 0.01) (final_renderer.cpp).
+        // [perf] .w is the CPU-precomputed 1 / max(H, 0.01) (final_renderer.cpp).
         float h = (pW.y - rp.y) * rdat.w;
         if (h <= 0.0 || h >= 1.0) continue;
 
         float4 rsh = gRootShape[i];
         float ph = rdat.y;
         float h2 = h * h;
-        // [stage6-perf] Conservative reach box.  The tongue centre can move
+        // [perf] Conservative reach box.  The tongue centre can move
         // from the contact by lean*h^2 + crown convergence + the full sway
         // amplitude; its half-extent is at most CF_RADIAL_MAX * r(h), and
         // r(h) <= CF_RADIAL_BOUND * W.  A sample outside this box cannot have
@@ -140,7 +140,7 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
         // r(h=0) = 0.78 W > 0 is the dense root that fills the contact gap.
         float r = W * pow(max(1.0 - h, 0.0), 0.60) * (0.78 + 0.34 * sin(3.14159265 * min(h * 1.08, 1.0)));
         r = max(r, 1.0e-4);
-        // [stage6-perf] Same ellipse distance, evaluated without dividing both
+        // [perf] Same ellipse distance, evaluated without dividing both
         // axes by r: rad = sqrt(ex^2 + ez^2) / r with ez = (pW.z-cz)/0.80.
         // The squared test rejects before the sqrt; survivors pay one divide.
         float ex = pW.x - cx;
@@ -150,7 +150,7 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
         if (r2 >= reach * reach) continue;
         float rad = sqrt(r2) / r;
         float core = 1.0 - rad;
-        // [stage6-fire] was: if (core < -0.75) continue;  (hard elliptical cut at rad=1.75)
+        // [fire] was: if (core < -0.75) continue;  (hard elliptical cut at rad=1.75)
 
         // Erosion: near the contact the tongue is coherent; higher up the
         // turbulence tears it into curls and gaps (amplitude grows with h).
@@ -158,7 +158,7 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
         float amp = lerp(0.22, 3.80, pow(h, 0.72));
         float dRaw = core * 1.07 + (tl - 0.50) * amp;
         if (dRaw <= 0.0) continue;
-        // [stage6-perf] moved below the dRaw reject (pure function of rad, only
+        // [perf] moved below the dRaw reject (pure function of rad, only
         // used by d): no change to any surviving contribution.
         // Soft outer skirt: the torn cool curls thin out and reach exactly zero at CF_RADIAL_MAX.
         float radialWin = 1.0 - smoothstep(CF_RADIAL_FADE, CF_RADIAL_MAX, rad);
@@ -201,7 +201,7 @@ float3 cfFireSample(float3 pW, float t, float gain, out float extinction) {
 }
 
 // -----------------------------------------------------------------------------
-// [stage6-fire] Subtle deterministic procedural smoke plume.
+// [fire] Subtle deterministic procedural smoke plume.
 // A widening, slowly curling column that rises from the hot zone above the
 // flame tips toward the arch crown.  Not a fluid simulation: a soft cone-shaped
 // envelope times two upward-advected value-noise octaves, so it is repeatable
@@ -217,7 +217,7 @@ float cfSmokeDensity(float3 pW, float t, float baseY, float topY, out float sLay
     // Plume axis over the heat-weighted crown (gRootParams.yz): gentle buoyant
     // lean plus a slow lateral curl.
     float sx = s * s;
-    // [stage6-fire pass3] bounded tune: a smaller, tighter plume (was 0.065..0.185 m
+    // [fire pass3] bounded tune: a smaller, tighter plume (was 0.065..0.185 m
     // radius, lean 0.040/0.018) so it stays a faint wisp over the hottest zone only.
     float cx = gRootParams.y + 0.028 * sx + 0.014 * s * sin(t * 0.53 + s * 3.9 + 0.7);
     float cz = gRootParams.z + 0.012 * sx + 0.010 * s * sin(t * 0.41 + s * 4.6 + 2.1);
@@ -266,7 +266,7 @@ float4 cfContactFireLayer(float3 ro, float3 rd, float tScene, float time, int st
     float T = 1.0;
     float3 L = float3(0.0, 0.0, 0.0);
 
-    // ---- [stage6-fire] smoke first.  The plume sits above the flame support
+    // ---- [fire] smoke first.  The plume sits above the flame support
     // (gSmoke.x >= every root's tip) and the camera eye is above the plume, so a
     // ray that crosses both volumes meets smoke nearer than the fire behind it:
     // L = L_smoke + T_smoke * L_fire.  The smoke AABB is generous (density is zero

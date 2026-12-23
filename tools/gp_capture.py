@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""stage7-final deterministic D3D capture sweep (real 600 s combustion clock, embedded assets).
+"""v0.1 deterministic D3D capture sweep (real 600 s combustion clock, embedded assets).
 
-Runs experiments/stage7-final/bin/Firelight.exe with
+Runs experiments/v0.1/bin/Firelight.exe with
 FIRELIGHT_BURN_SCALE unset (default 1.0) for every requested state and writes
 PNG + exe log + a manifest.  Jobs are "name:state:burnTime" triples; the default
 set is the original batch at 0/60/180/360/540 s (burning), the consumed batch at
@@ -9,7 +9,7 @@ set is the original batch at 0/60/180/360/540 s (burning), the consumed batch at
 630 s (all on the same core-per-log burn-clock semantics).
 
 Usage:
-  py -3.12 experiments/stage7-final/tools/gp_capture.py --outdir reports/stage7-final/captures
+  py -3.12 experiments/v0.1/tools/gp_capture.py --outdir reports/v0.1/captures
   ... --jobs "burning-060:burning:60,burned-600:burned:600" --width 1600 --height 900
 """
 import argparse
@@ -21,8 +21,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-DEFAULT_EXE = os.path.join(ROOT, "experiments", "stage8-burnfix", "bin", "Firelight.exe")
-DEFAULT_CWD = os.path.join(ROOT, "experiments", "stage8-burnfix")
+DEFAULT_EXE = os.path.join(ROOT, "experiments", "burn geometry", "bin", "Firelight.exe")
+DEFAULT_CWD = os.path.join(ROOT, "experiments", "burn geometry")
 DEFAULT_JOBS = ("burning-000:burning:0,burning-060:burning:60,burning-180:burning:180,"
                 "burning-360:burning:360,burning-540:burning:540,burned-600:burned:600,"
                 "refuel-620:refuel:620,rekindle-630:rekindle:630")

@@ -1,7 +1,7 @@
-"""stage7-final forced-WARP interactive smoke test (800x450, posted Win32 messages, --slow-software).
+"""mass-sized burn forced-WARP interactive smoke test (800x450, posted Win32 messages, --slow-software).
 
-This is the stage7-portable 17-check Windows live E2E suite, re-hosted on the final
-Stage VII single-exe through tests/live_e2e.py's ``Live`` driver (same posted inputs).
+This is the portable 17-check Windows live E2E suite, re-hosted on the final
+earlier single-exe through tests/live_e2e.py's ``Live`` driver (same posted inputs).
 It deliberately stops after the first BurnedOut + R reset: the refuel-at-540 s and
 rekindle windows of the full 31-check gameplay suite are wall-clock windows that
 assume >= ~20 fps, which the CPU WARP rasterizer cannot provide at 800x450 (~0.5 fps
@@ -10,12 +10,14 @@ full refuel/rekindle presentation, and the hardware run (tests/live_e2e.py) cove
 the full 31-check gameplay flow.
 
 The combustion clock is accelerated with FIRELIGHT_BURN_SCALE=24 exactly like the
-hardware gameplay E2E (the native selftest separately verifies the default 600 s
-horizon and the 26 s / 12 s / 18 s burn-clock details).
+hardware gameplay E2E (the native selftest separately verifies the default
+mass-sized horizons, the per-id durations and the exact 600 s reference piece).
+[mass-sized burn] the scripted initial six now burn out one by one at ~365..792 s,
+so the BurnedOut wait is scaled for the ~792 s last finish (title end=791.83).
 
 Usage:
-  py -3.12 experiments/stage7-final/tests/warp_live_smoke.py --exe <isolated Firelight.exe> --cwd <empty dir> \
-      --outdir reports/stage7-final/live/warp-800x450-smoke --logdir reports/stage7-final/logs/live/warp-800x450-smoke
+  py -3.12 experiments/mass-sized burn/tests/warp_live_smoke.py --exe <isolated Firelight.exe> --cwd <empty dir> \
+ --outdir reports/live/warp-800x450-smoke --logdir reports/logs/live/warp-800x450-smoke
 """
 from __future__ import annotations
 
@@ -35,8 +37,8 @@ from live_e2e import Live, VK_DOWN, VK_RETURN, VK_F12, VK_RIGHT, VK_SPACE, VK_UP
 def main() -> int:
     make_process_dpi_aware()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--outdir", default=str(WORKSPACE / "reports" / "stage7-final" / "live" / "warp-800x450-smoke"))
-    ap.add_argument("--logdir", default=str(WORKSPACE / "reports" / "stage7-final" / "logs" / "live" / "warp-800x450-smoke"))
+    ap.add_argument("--outdir", default=str(ROOT / "reports" / "live" / "warp-800x450-smoke"))
+    ap.add_argument("--logdir", default=str(ROOT / "reports" / "logs" / "live" / "warp-800x450-smoke"))
     ap.add_argument("--exe", default=str(ROOT / "bin" / "Firelight.exe"))
     ap.add_argument("--cwd", default=str(WORKSPACE))
     ap.add_argument("--width", type=int, default=800)
@@ -160,7 +162,7 @@ def main() -> int:
         tfb = live.title_fields()
         bt1 = float(tfb.get("bt", "0"))
         check("space_ignites_burning_with_accelerated_combustion_clock",
-              "phase=Burning" in live.title() and bt1 > 25.0 and abs(float(tfb.get("end", "0")) - 600.0) < 0.05,
+              "phase=Burning" in live.title() and bt1 > 25.0 and abs(float(tfb.get("end", "0")) - 791.83) < 0.06,
               f"bt={bt1:.2f} end={tfb.get('end')} scale={live.burn_scale:g} real={time.time() - t_ign:.2f}s")
         therm1, fire1 = live.f12_thermals("live-08-burning-early.png")
         check("burning_is_hot_with_contact_roots_and_flame_particles_early",
@@ -171,10 +173,13 @@ def main() -> int:
         tf5 = live.title_fields()
         bt2 = float(tf5.get("bt", "0"))
         check("burning_clock_advances_in_real_time", 20.0 < (bt2 - bt1) < 200.0 and "phase=Burning" in live.title(), f"bt {bt1:.2f} -> {bt2:.2f} (scale {live.burn_scale:g})")
-        live.wait_for(lambda: "phase=BurnedOut" in live.title(), 52.0, "BurnedOut in live WARP window")
+        # [mass-sized burn] the heaviest initial log (half-split id 14) finishes at
+        # ~792 s clock (title end=791.83), 1.32x the old shared 600 s horizon.
+        live.wait_for(lambda: "phase=BurnedOut" in live.title(), 90.0, "BurnedOut in live WARP window (mass-sized ~792 s clock)")
         live.f12_shot("live-10-burned-out.png", timeout=30.0 * 8)
         tb = live.title_fields()
-        check("live_burn_reaches_burned_out", "phase=BurnedOut" in live.title() and tb.get("burning") == "0" and tb.get("ash") == "6", f"bt={tb.get('bt')} ash={tb.get('ash')} burning={tb.get('burning')}")
+        check("live_burn_reaches_burned_out_at_last_mass_sized_finish", "phase=BurnedOut" in live.title() and tb.get("burning") == "0" and tb.get("ash") == "6" and float(tb.get("bt", "0")) >= 791.8,
+              f"bt={tb.get('bt')} ash={tb.get('ash')} burning={tb.get('burning')} end={tb.get('end')}")
 
         live.key(VK_R)
         live.wait_title("phase=Gathering", 5.0, "reset to Gathering")
@@ -198,7 +203,7 @@ def main() -> int:
             (logdir / "live-e2e-exe.log").write_text(live.read_log(), encoding="utf-8")
         except Exception:  # noqa: BLE001
             pass
-        summary = {"result": "PASS" if ok else "FAIL", "suite": "stage7-final-warp-live-smoke-18", "exitCode": rc, "exe": live.exe, "script_exe": str(Path(__file__).resolve()),
+        summary = {"result": "PASS" if ok else "FAIL", "suite": "v0.1-warp-live-smoke-18", "exitCode": rc, "exe": live.exe, "script_exe": str(Path(__file__).resolve()),
                    "args": {"width": args.width, "height": args.height, "seed": args.seed, "burnScale": args.burn_scale, "cwd": live.cwd, "env_overrides": extra, "slow_software": True},
                    "checks": checks, "steps": live.steps, "pass": sum(1 for c in checks if c["pass"]), "fail": sum(1 for c in checks if not c["pass"])}
         (outdir / "live-e2e.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")

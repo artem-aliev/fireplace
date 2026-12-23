@@ -1,6 +1,6 @@
-"""Compose the Stage VI-final contact sheet from actual deterministic captures.
+"""Compose the earlier-final contact sheet from actual deterministic captures.
 
-Run: py -3.10 experiments/stage6-final/tools/make_final_sheet.py
+Run: py -3.10 experiments/final/tools/make_final_sheet.py
 No pixels are synthesized: every tile is a downscaled renderer frame. Labels are
 developer sanity captions, not an independent Visual-QA verdict.
 """
@@ -13,9 +13,9 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage6-final"
+REPORT = WS / "reports" / "final"
 CAP = REPORT / "captures" / "final"
-OUT = REPORT / "stage6-final-contact-sheet.png"
+OUT = REPORT / "final-contact-sheet.png"
 
 TILES = [
     ("final-ready-1600x900.png", "READY TO IGNITE  /  1600x900",
@@ -27,7 +27,7 @@ TILES = [
     ("final-bt7.0-1600x900.png", "BURNING  bt 7.0 s  /  1600x900",
      "late burn: contact-rooted fire, subtle plume and r2 local warm bounce / restrained sheen inside the firebox"),
     ("final-burned-1600x900.png", "BURNED OUT  /  1600x900",
-     "charred split pile and ash; no burning root -> accepted Stage V ember-light fallback retained"),
+     "charred split pile and ash; no burning root -> accepted earlier ember-light fallback retained"),
     ("final-bt5.0-1920x1080.png", "BURNING  bt 5.0 s  /  1920x1080",
      "final target resolution, r2 light + FIRESTORM branding, same deterministic burning state"),
 ]
@@ -51,7 +51,7 @@ def main() -> int:
     h = title_h + rows * row_h + 48
     sheet = Image.new("RGB", (w, h), (18, 14, 12))
     d = ImageDraw.Draw(sheet)
-    d.text((margin, 22), "FIRELIGHT  /  STAGE VI FINAL — MERGED CANDIDATE", font=font(38, True), fill=(246, 224, 190))
+    d.text((margin, 22), "FIRELIGHT  /  earlier FINAL — MERGED CANDIDATE", font=font(38, True), fill=(246, 224, 190))
     d.text((margin, 73), "gentle flat throw + expanded soft-bound fire/subtle smoke + r2 tuned contact-rooted bounce / GGX  |  actual deterministic frames  |  1600x900 unless noted",
            font=font(19), fill=(193, 170, 142))
     f_title, f_cap = font(23, True), font(16)
@@ -67,7 +67,7 @@ def main() -> int:
         d.text((x + 4, y + th + 9), title, font=f_title, fill=(255, 195, 120))
         d.text((x + 4, y + th + 39), caption, font=f_cap, fill=(205, 190, 172))
     d.text((margin, h - 34),
-           "All tiles are downscaled actual offscreen frames from experiments/stage6-final/bin/FirelightStage6Final.exe. Developer integration sheet; no independent Visual-QA verdict or score is claimed.",
+           "All tiles are downscaled actual offscreen frames from experiments/final/bin/Firelight v0.2Final.exe. Developer integration sheet; no independent Visual-QA verdict or score is claimed.",
            font=font(16), fill=(150, 132, 113))
     sheet.save(OUT, optimize=True)
     print("wrote", OUT, sheet.size, OUT.stat().st_size)

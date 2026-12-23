@@ -1,5 +1,5 @@
 // =============================================================================
-// legacy_fire.hlsl — Stage III bridge to the final-v13 procedural fire.
+// legacy_fire.hlsl — LEGACY bridge to the final-v13 procedural fire.
 //
 // Source of the fire model (read-only archive):
 //   archive/round15-verified/firelight.hlsl
@@ -9,19 +9,19 @@
 //     integrateFire geometry/jitter/transfer lines 415-444
 //
 // The maths is copied unchanged; only the names are prefixed with `lf` so the
-// include cannot collide with the Stage III shader's own helpers.  What is NEW
+// include cannot collide with the legacy shader's own helpers.  What is NEW
 // here is the integration glue:
-//   * the legacy volume is evaluated through a Stage III -> legacy similarity
-//     transform (gLegacyMap0: pLegacy = offset + pStage * scale) because the
+//   * the legacy volume is evaluated through a legacy-space -> world similarity
+//     transform (gLegacyMap0: pLegacy = offset + pInput * scale) because the
 //     final-v13 world has floor y=0.155, firebox x=+-0.70, z=-0.56..0.145 while
-//     the Stage III world has floor y=0, arch opening his half-width 0.47,
+//     the legacy world has floor y=0, arch opening has half-width 0.47,
 //     back wall z=-0.46, facade z=0.035, spring 0.43, apex ~0.58;
-//   * rays are the Stage III camera rays (gInvViewProj / gCamPos), NOT the
-//     final-v13 camera; every ray is clamped at the Stage III log depth
+//   * rays are the legacy camera rays (gInvViewProj / gCamPos), NOT the
+//     final-v13 camera; every ray is clamped at the legacy log depth
 //     (gSceneDepth), exactly like the old FirePS, so logs still occlude fire;
 //   * a soft arch-opening mask keeps legacy emission off the brick masonry
-//     (Stage III's backdrop is a fullscreen shader and writes no depth);
-//   * a plain Stage III-distance march (uniform steps, static per-ray jitter)
+//     (the legacy backdrop is a fullscreen shader and writes no depth);
+//   * a plain legacy-distance march (uniform steps, static per-ray jitter)
 //     with the legacy fireSample emission/extinction and exponential transfer.
 //
 // Requires in scope: gLegacyMap0, gLegacyMap1 (cbuffer FlameCB b1).
@@ -167,8 +167,8 @@ float3 lfFireSample(float3 p, float t, float fireGain, out float extinction, boo
     return em * fireGain * (deepFolds ? 90.0 : 75.0);
 }
 
-// ---- NEW: Stage III glue -------------------------------------------------------------
-// Soft mask against the Stage III arched firebox opening, evaluated at the
+// ---- NEW: LEGACY glue -------------------------------------------------------------
+// Soft mask against the LEGACY arched firebox opening, evaluated at the
 // point where this camera ray crosses the facade plane z = E_ZF (0.035), the
 // same plane env_render.hlsl uses for its opening silhouette.  Constants from
 // env_render.hlsl: E_W 0.47, E_SPRING 0.43, E_RISE 0.15, E_RARCH 0.81133333,
@@ -190,13 +190,13 @@ float lfOpeningMask(float3 roS, float3 rdS) {
     return m;
 }
 
-// Ray-march the legacy deepFolds volume along a Stage III camera ray.
-// rdS must be unit length; tScene is the Stage III log-surface distance (or 1e9).
+// Ray-march the legacy deepFolds volume along a LEGACY camera ray.
+// rdS must be unit length; tScene is the LEGACY log-surface distance (or 1e9).
 // Returns rgb = integrated in-scattered radiance (HDR), a = 1 - transmittance.
 float4 lfLegacyFireLayer(float3 roS, float3 rdS, float tScene, float time, int steps, float jitter) {
-    float4 m0 = gLegacyMap0;                 // xyz = legacy-space offset, w = legacy units per Stage III metre
+    float4 m0 = gLegacyMap0;                 // xyz = legacy-space offset, w = legacy units per LEGACY metre
     float4 m1 = gLegacyMap1;                 // x = fireSample gain, y = extinction scale, z = fixed composite trim, w = mode
-    // [stage4-perf] Ignition ramp / burnout / pre-ignition frames have gain == 0 exactly:
+    // [perf] Ignition ramp / burnout / pre-ignition frames have gain == 0 exactly:
     // the march below would accumulate zero emission anyway (pixels are identical), so
     // skip the 88-step fire sampling entirely.  This removes ~6 ms of idle GPU work.
     if (m1.x <= 1.0e-7) return float4(0.0, 0.0, 0.0, 0.0);
@@ -206,7 +206,7 @@ float4 lfLegacyFireLayer(float3 roS, float3 rdS, float tScene, float time, int s
     // Legacy fire volume box (archive firelight.hlsl integrateFire lines 416-417).
     const float3 bminL = float3(-0.60, 0.320, -0.43);
     const float3 bmaxL = float3( 0.60, 1.105,  0.115);
-    // The same box expressed in Stage III metres for ray/AABB intersection.
+    // The same box expressed in LEGACY metres for ray/AABB intersection.
     float3 bmin = (bminL - off) / sc;
     float3 bmax = (bmaxL - off) / sc;
     float3 inv = 1.0 / rdS;
@@ -217,7 +217,7 @@ float4 lfLegacyFireLayer(float3 roS, float3 rdS, float tScene, float time, int s
     if (tf <= tn) return float4(0.0, 0.0, 0.0, 0.0);
 
     int n = clamp(steps, 8, 160);
-    float dt = (tf - tn) / (float)n;        // Stage III metres per step
+    float dt = (tf - tn) / (float)n;        // LEGACY metres per step
     float dsL = dt * sc;                    // legacy metres per step (for extinction)
     float3 roL = off + roS * sc;
     float T = 1.0;

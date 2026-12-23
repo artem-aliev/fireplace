@@ -1,5 +1,5 @@
 import sys, math
-sys.path.insert(0, r"experiments/stage4-final/tools")
+sys.path.insert(0, r"experiments/final/tools")
 from proj import Cam
 for name,kw in [("B", dict(tx=0.46,ty=0.25,dist=2.0,el=16.0,zoom=0.68,az=4.0)), ("B2", dict(tx=0.46,ty=0.25,dist=2.0,el=22.0,zoom=0.68,az=4.0)), ("B3", dict(tx=0.46,ty=0.22,dist=1.9,el=20.0,zoom=0.66,az=4.0))]:
     cam=Cam(**kw)

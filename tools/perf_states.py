@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
-REPORT = WORKSPACE / "reports" / "stage4-perf"
+REPORT = WORKSPACE / "reports" / "perf"
 sys.path.insert(0, str(ROOT / "tests"))
 from live_e2e import Live, make_process_dpi_aware, VK_RIGHT, VK_UP, VK_DOWN  # noqa: E402
 

@@ -1,6 +1,6 @@
 ﻿import re, json, statistics as st
 from pathlib import Path
-R=Path('reports/stage4-perf')
+R=Path('reports/perf')
 def parse_baseline(path):
     out=[]
     for ln in Path(path).read_text(encoding='utf-8',errors='replace').splitlines():

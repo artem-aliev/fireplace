@@ -1,6 +1,6 @@
-"""Stage VI throw-fall sweep driver (development helper, not shipped in exe).
+"""earlier throw-fall sweep driver (development helper, not shipped in exe).
 
-Runs FirelightStage6ThrowFallProbe.exe --summary for a grid of temporary
+Runs Firelight v0.2ThrowFallProbe.exe --summary for a grid of temporary
 FL_T* tuning env values and writes one CSV row per combination.
 Usage: py -3.12 sweep_throw_fall.py OUT.csv [--spin-yaw ...] [--spin-tumble ...]
 """
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = ROOT / "bin" / "FirelightStage6ThrowFallProbe.exe"
+EXE = ROOT / "bin" / "Firelight v0.2ThrowFallProbe.exe"
 
 def flist(name, default):
     if name not in sys.argv:

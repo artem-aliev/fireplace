@@ -1,6 +1,6 @@
 # Stage7-core scratch probe builder: compiles one tests/*.cpp against the already built
 # obj/final_session.obj + obj/jolt/stage4_physics.obj into bin/<name>.exe.
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File experiments\stage7-core\tools\build_probe.ps1 -Source tests\stage7_probe.cpp -Name stage7_probe
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File experiments\burn\tools\build_probe.ps1 -Source tests\stage7_probe.cpp -Name stage7_probe
 param([Parameter(Mandatory=$true)][string]$Source, [string]$Name = 'stage7_probe')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot

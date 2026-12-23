@@ -1,4 +1,4 @@
-"""Deterministic offscreen capture matrix for Firelight Stage IV-perf.
+"""Deterministic offscreen capture matrix for Firelight 3D-perf.
 
 Runs the pristine baseline exe (baseline-run/bin, unchanged baseline sources) and the
 optimized exe on the same states and sizes, storing PNG + exe log per capture.
@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORKSPACE = ROOT.parents[1]
-REPORT = WORKSPACE / "reports" / "stage5-final"
+REPORT = WORKSPACE / "reports" / "final"
 
 STATES = [
     ("empty", "2.5"), ("held", "2.5"), ("flight", "2.5"), ("ready", "2.5"),
@@ -35,7 +35,7 @@ def main() -> int:
     ap.add_argument("--outroot", default="")
     ap.add_argument("--exe", default="")
     args = ap.parse_args()
-    exe = Path(args.exe) if args.exe and args.which != "baseline" else ((ROOT / "baseline-run" / "bin" / "FirelightStage4Final.exe") if args.which == "baseline" else (ROOT / "bin" / "FirelightStage5Candidate.exe"))
+    exe = Path(args.exe) if args.exe and args.which != "baseline" else ((ROOT / "baseline-run" / "bin" / "Firelight v0.2Final.exe") if args.which == "baseline" else (ROOT / "bin" / "Firelight v0.2Candidate.exe"))
     tag = args.tag or args.which
     outroot = Path(args.outroot) if args.outroot else (REPORT / tag)
     caps, logs = outroot / "captures", outroot / "capture-logs"

@@ -1,10 +1,10 @@
 """Bake the four splitwood OBJ convex hull vertex sets into splitwood_collision.h.
 
 Run with Python 3.10 (numpy + scipy + Pillow environment):
-    py -3.10 experiments/stage5-final/tools/generate_splitwood_collision.py
+    py -3.10 experiments/final/tools/generate_splitwood_collision.py
 
 The hull is computed from the same welded OBJ positions that the renderer loads.
-Stage V scales those mesh-frame vertices per body and maps them mesh -> Jolt body
+earlier scales those mesh-frame vertices per body and maps them mesh -> Jolt body
 with (x,y,z)_mesh -> (-y,x,z)_body before creating each ConvexHullShape.
 """
 from __future__ import annotations

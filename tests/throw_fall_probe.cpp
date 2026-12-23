@@ -1,10 +1,10 @@
-// Firelight Stage VI throw-fall probe (development tool).
+// Firelight earlier throw-fall probe (development tool).
 // Replays the deterministic 3-throw script (same numbers as final_game.cpp
 // kScriptThrows) and prints the released log's world pose, linear velocity and
 // angular velocity at release / mid-flight / first contact / rest.
 //
 // Usage:
-//   FirelightStage6ThrowFallProbe.exe [--all] [--summary] [--live]
+//   Firelight v0.2ThrowFallProbe.exe [--all] [--summary] [--live]
 //     --all      print every fixed step of every throw
 //     --summary  only one summary line per throw + final pile
 //     --live     use the arrow-press composition (12 RIGHT, 1 DOWN/2 UP/3 UP)
@@ -20,14 +20,14 @@
 #include <string>
 
 using namespace finalgame;
-using firelight::stage4::LogPose;
-using firelight::stage4::Quat;
-using firelight::stage4::Vec3;
+using firelight::world::LogPose;
+using firelight::world::Quat;
+using firelight::world::Vec3;
 
 struct T { float x, z, yaw, pitch; };
-// Defaults are the Stage VI script (matches final_game.cpp kScriptThrows);
+// Defaults are the earlier script (matches final_game.cpp kScriptThrows);
 // FL_A<n>X / FL_A<n>Z / FL_A<n>YAW / FL_A<n>PITCH override them for comparison
-// runs against the Stage V values (development probe only).
+// runs against the earlier values (development probe only).
 static T kThrows[3] = { { 0.10f, 0.05f, 96.0f, -8.0f }, { -0.08f, 0.05f, 96.0f, 16.0f }, { -0.08f, 0.05f, 96.0f, 24.0f } };
 static const int kLivePitch[3] = { -1, 2, 3 };
 static const float kCamRight[3] = { 0.997564f, 0.0f, -0.069756f };

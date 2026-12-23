@@ -1,9 +1,9 @@
-"""Stage V measurement tools: clipping / luma stats and paired image differences.
+"""earlier measurement tools: clipping / luma stats and paired image differences.
 
 Runs under Python 3.10 with numpy + Pillow (same environment as the splitwood tools):
-    py -3.10 experiments/stage5-final/tools/stage5_metrics.py
+    py -3.10 experiments/final/tools/stage5_metrics.py
 
-Reads only Stage V report artifacts, writes JSON under reports/stage5-final/artifacts/.
+Reads only earlier report artifacts, writes JSON under reports/final/artifacts/.
 All arithmetic is on displayed sRGB 8-bit values.  Y' = Rec.709 luma of those values.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 WS = ROOT.parents[1]
-REPORT = WS / "reports" / "stage5-final"
+REPORT = WS / "reports" / "final"
 FINAL = REPORT / "artifacts" / "final"
 SWEEP = REPORT / "steps-sweep"
 OUT = REPORT / "artifacts" / "metrics.json"
@@ -87,7 +87,7 @@ def compare(pa: Path, pb: Path) -> dict:
 
 
 def main() -> int:
-    res = {"description": "Stage V clipping/luma stats and contact-fire step sweep; displayed sRGB 8-bit values.", "final": {}, "steps_sweep": []}
+    res = {"description": "earlier clipping/luma stats and contact-fire step sweep; displayed sRGB 8-bit values.", "final": {}, "steps_sweep": []}
     if FINAL.exists():
         for p in sorted(FINAL.glob("*.png")):
             res["final"][p.name] = stats(load(p))

@@ -1,10 +1,10 @@
 """Parse Firelight live `profile-live:` / `heartbeat:` log lines into perf.json.
 
 Usage:
-  py -3.10 experiments/stage6-light/tools/stage6_light_perf.py \
-      --out reports/stage6-light/artifacts/perf.json \
-      --log before-vsync=reports/stage6-light/logs/live-before-vsync/live-e2e-exe.log \
-      --log after-vsync=reports/stage6-light/logs/live-after-vsync/live-e2e-exe.log ...
+  py -3.10 experiments/lighting/tools/stage6_light_perf.py \
+      --out reports/lighting/artifacts/perf.json \
+      --log before-vsync=reports/lighting/logs/live-before-vsync/live-e2e-exe.log \
+      --log after-vsync=reports/lighting/logs/live-after-vsync/live-e2e-exe.log ...
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def summarize(entries: list[dict]) -> dict:
         s["burning_steady_windows"] = {"count": len(steady), "fps_values": [round(e["fps"], 1) for e in steady],
                                       "fps_mean": round(sum(e["fps"] for e in steady) / len(steady), 2) if steady else None,
                                       **{k: agg(steady, k) for k in [c + "_ms" for c in COMPONENTS]}}
-    # Contention screen: the fire pass (unchanged Stage V shader) normally costs 8-9.6 ms.
+    # Contention screen: the fire pass (unchanged earlier shader) normally costs 8-9.6 ms.
     # Windows where ONLY fire_ms jumps far above that (>= 12 ms) while env/logs stay flat are
     # external GPU contention, not lighting cost; they are excluded from burning_clean.
     clean = [e for e in burning if 6.0 <= e["fire_ms"] <= 12.0]
@@ -78,7 +78,7 @@ def summarize(entries: list[dict]) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="reports/stage6-light/artifacts/perf.json")
+    ap.add_argument("--out", default="reports/lighting/artifacts/perf.json")
     ap.add_argument("--log", action="append", default=[])
     ap.add_argument("--note", default="")
     args = ap.parse_args()

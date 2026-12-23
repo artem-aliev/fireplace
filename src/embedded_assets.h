@@ -1,6 +1,6 @@
 #pragma once
 
-// Firelight Stage VII-portable — embedded runtime assets.
+// Firelight portable — embedded runtime assets.
 //
 // The shipping Firelight.exe carries one RCDATA archive (resource id 101) with
 // every runtime shader / model / texture.  PrepareEmbeddedAssets() validates the
@@ -18,6 +18,8 @@
 // with the layout above instead of the embedded archive (no cache writes).
 
 #include <string>
+
+#include "startup_progress.h"
 
 namespace firelight::embedded {
 
@@ -40,7 +42,9 @@ struct AssetPrepareResult {
 
 // Loads/validates the embedded pack and makes the runtime assets available.
 // Never throws; fatal problems are returned in failureReason.
-AssetPrepareResult PrepareEmbeddedAssets();
+// [shell] An optional sink receives UI progress during verification /
+// unpacking (fractions 0.01..0.10 of the whole interactive startup).
+AssetPrepareResult PrepareEmbeddedAssets(firelight::startup::ProgressSink* progress = nullptr);
 
 const wchar_t* PackSha256Hex();
 unsigned PackFileCount();

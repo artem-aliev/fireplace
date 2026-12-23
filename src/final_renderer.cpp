@@ -1,10 +1,11 @@
-// Firelight Stage III-final — D3D11 renderer implementation.
+// Firelight legacy renderer — D3D11 renderer implementation.
 // The mesh/material loading, shader include handler and the backdrop/log draw
 // code are adapted from experiments/stage3-combined/combined.cpp (read-only).
 // The additions are: offscreen viewport fitted to the 1600x900 logical UI
 // canvas, a live resize path, the additive flame pass, and CPU readback.
 
 #include "final_renderer.h"
+#include "i18n.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,10 +13,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 
 #include <wincodec.h>
@@ -24,6 +27,7 @@
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 using namespace DirectX;
+namespace i18n = firelight::i18n;
 
 // -----------------------------------------------------------------------------
 // stage3-flame constants: auxiliary constant buffer (b1) and fuel-volume grid.
@@ -42,19 +46,19 @@ struct alignas(16) FlameAuxCB {
     XMFLOAT4 lightCol[8];   // rgb = aggregated warm flux of that light column (flicker included)
     XMFLOAT4 fireC;         // round 3: x = base density floor, y = base temperature, z = particle-cloud distance, w = reserved
     // [legacy-fire] final-v13 fire bridge (must match FlameCB in firelight_render.hlsl):
-    XMFLOAT4 legacyMap0;    // xyz = legacy-world offset, w = legacy units per Stage III metre
+    XMFLOAT4 legacyMap0;    // xyz = legacy-world offset, w = legacy units per legacy metre
     XMFLOAT4 legacyMap1;    // x = fireSample gain, y = extinction scale, z = fixed composite trim, w = mode (0 current, 1 legacy deepFolds, 2 legacy non-deepFolds)
-    // [stage4-contactfire] contact-rooted tongues (must match FlameCB in firelight_render.hlsl):
+    // [contact fire] contact-rooted tongues (must match FlameCB in firelight_render.hlsl):
     XMFLOAT4 rootPos[kFinalMaxFireRoots];    // xyz = contact root (world m), w = half-width
     XMFLOAT4 rootData[kFinalMaxFireRoots];   // x = height (m), y = phase, z = intensity 0..1, w = kind
     XMFLOAT4 rootShape[kFinalMaxFireRoots];  // x = leanX, y = leanZ, z = speed, w = sway amplitude
     XMFLOAT4 rootParams;                     // x = rootCount, y,z,w reserved
-    // [stage6-fire] procedural smoke plume (must match gSmoke in FlameCB):
+    // [fire] procedural smoke plume (must match gSmoke in FlameCB):
     XMFLOAT4 smoke;                          // x = plume base Y (above flame support), y = plume top Y, z = smoke extinction scale (0 = off), w = contact-fire alpha flag
 };
 static_assert(sizeof(FlameAuxCB) == 96 + 256 + 16 + 32 + 3 * sizeof(XMFLOAT4) * kFinalMaxFireRoots + 2 * sizeof(XMFLOAT4), "FlameAuxCB layout must match HLSL cbuffer FlameCB");
 
-// [stage6-light] Contact-rooted bounce lights (must match cbuffer BounceCB : register(b3)
+// [lighting] Contact-rooted bounce lights (must match cbuffer BounceCB : register(b3)
 // in firelight_render.hlsl).  Filled per frame from the live Jolt contact roots and the
 // burning logs' hot top surfaces; consumed by PSMain (logs) and EnvPS (firebox/hearth).
 struct alignas(16) BounceAuxCB {
@@ -89,7 +93,7 @@ constexpr float kBaseDensity = 0.07f;     // low-density warm "lick" always pres
 constexpr float kBaseTemp = 0.42f;        // temperature of that base body (deep golden-orange, never cream)
 constexpr float kBedPedestal = 0.80f;     // strength of the three low bed pedestal columns (CPU fuel volume)
 constexpr float kSideTongue = 1.00f;      // strength of the two procedural flank tongues
-// [stage6-fire] contact-fire volume + smoke look (reports/stage6-fire/README.md).
+// [fire] contact-fire volume + smoke look (reports/fire/README.md).
 // The flame tongues are deliberately smaller, but the volume they are marched in is
 // larger than their support: CF_RADIAL_MAX reaches past the soft radial skirt (which
 // is exactly zero at that reach), and every side gets an extra world-metre margin.
@@ -107,8 +111,8 @@ float flameTune(const char* name, float def) {
     return v ? (float)std::atof(v) : def;
 }
 
-// stage4 rack board vertex: world position/normal, texture uv, tint (rgb) + kind (a)
-// [stage9-facade] attr carries the joinery/material channels added for the
+// world rack board vertex: world position/normal, texture uv, tint (rgb) + kind (a)
+// [facade] attr carries the joinery/material channels added for the
 // chamfered, grained rack: x = edge wear, y = grain mode, z = per-board random,
 // w = AO multiplier.
 struct RackVertex {
@@ -120,13 +124,13 @@ struct RackVertex {
 // 6 inset faces + 12 chamfer strips + 8 corner triangles = 44 triangles = 132 vertices.
 constexpr int kRackVertsPerBox = 132;
 
-// [legacy-fire, stage4] Host anchor for the legacy fire volume.  The final-v13
-// fire box was authored around one canonical hearth pile.  In Stage IV the
+// [legacy-fire, world] Host anchor for the legacy fire volume.  The final-v13
+// fire box was authored around one canonical hearth pile.  In 3D the
 // hearth logs are arbitrary Jolt bodies among 12 rack logs, so the legacy fire
 // is anchored to the centroid of the HEARTH bodies only (bodyXform[i].y = 1;
 // the rack spares are excluded, held logs are excluded).  The returned count is
 // the number of hearth logs; the caller shifts the legacy volume by
-// (fireRef - centroid) in Stage III metres.  The AABB is a conservative world
+// (fireRef - centroid) in legacy metres.  The AABB is a conservative world
 // box of the rotated log axes expanded by the butt radius, for diagnostics.
 int legacyPileMetrics(const GameRenderState& st, int nb, XMFLOAT3& centroid, XMFLOAT3& mn, XMFLOAT3& mx) {
     centroid = { 0.0f, 0.0f, 0.0f };
@@ -137,7 +141,7 @@ int legacyPileMetrics(const GameRenderState& st, int nb, XMFLOAT3& centroid, XMF
         const XMFLOAT4& p = st.bodyPose[i];
         const XMFLOAT4& d = st.bodyDims[i];
         const XMFLOAT4& q = st.bodyQuat[i];
-        // [stage7-gameplay] Keep the legacy anchor on the whole pile: core clears
+        // [gameplay] Keep the legacy anchor on the whole pile: core clears
         // bodyXform.y for a CONSUMED log, so membership comes from the combustion
         // flags (bit0 active | bit1 consumed) with xform.y as the pre-ignition fallback.
         const unsigned flags = (unsigned)std::lround(st.bodyFuelInfo[i].w);
@@ -161,7 +165,7 @@ int legacyPileMetrics(const GameRenderState& st, int nb, XMFLOAT3& centroid, XMF
     return count;
 }
 
-// [stage9-facade] deterministic per-box hash (no RNG state, stable captures).
+// [facade] deterministic per-box hash (no RNG state, stable captures).
 inline float rackHash(uint32_t x) {
     x ^= x >> 16; x *= 0x7feb352du;
     x ^= x >> 15; x *= 0x846ca68bu;
@@ -169,7 +173,7 @@ inline float rackHash(uint32_t x) {
     return (float)(x & 0x00ffffffu) * (1.0f / 16777216.0f);
 }
 
-// stage4: six textured faces of one rack board box.  [stage9-facade] Every board
+// world: six textured faces of one rack board box.  [facade] Every board
 // is now a chamfered timber (inset faces, 12 full-radius bevel strips, 8 corner
 // triangles) with per-board grain UVs and edge-wear/grain attributes.  Meshes
 // stay inside the Jolt collider extents (the chamfer only rounds the arrises in
@@ -179,7 +183,7 @@ void buildRackVertices(const RackBoxDraw& b, RackVertex* out) {
     const float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     const int kind = b.kind;
     // aged, oiled walnut / dark oak tones (rgb multiplier over the barewood maps);
-    // [stage9-facade r2] less orange, ~20% darker: weathered smoke-brown timber.
+    // [facade r2] less orange, ~20% darker: weathered smoke-brown timber.
     XMFLOAT3 tone{ 0.258f, 0.196f, 0.140f };
     float bev = 0.0036f;
     int grain = 0;                       // 0 = long X, 1 = long Y, 2 = end-grain, 3 = long Z
@@ -338,7 +342,7 @@ std::vector<std::string> split_ws(const std::string& s) {
 struct Vertex {
     XMFLOAT3 p, n, t, b;
     XMFLOAT2 uv;
-    UINT chunk = 0;   // [stage7-visual] axial chunk id for the split-log burn morph
+    UINT chunk = 0;   // [visual] axial chunk id for the split-log burn morph
 };
 
 struct MtlDef {
@@ -591,7 +595,7 @@ ComPtr<ID3D11ShaderResourceView> FinalRenderer::makeWhiteSrv() {
     return srv;
 }
 
-// ---- [stage3-env-final] CC0 texture loading for env_render.hlsl -----------------
+// ---- [environment] CC0 texture loading for env_render.hlsl -----------------
 // Same job as FinalRenderer::makeSrv (WIC decode -> RGBA8 + mips -> SRV), but
 // decodes with WICDecodeMetadataCacheOnDemand: three of the CC0 JPEGs
 // (medieval_red_brick_diff_2k.jpg, medieval_red_brick_rough_2k.jpg,
@@ -681,14 +685,21 @@ FinalRenderer::Material* FinalRenderer::splitMaterialFor(const std::string& name
 void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg) {
     double tInit = qpc_ms();
     width_ = cfg.width; height_ = cfg.height;
+    // [shell] Progress fractions cover the whole interactive startup.
+    // The offscreen --capture path leaves cfg.progress null; all work below is
+    // otherwise unchanged.
+    auto report = [&](float fraction, const wchar_t* status, const wchar_t* detail) {
+        if (cfg.progress) cfg.progress->OnProgress(fraction, status, detail);
+    };
+    report(0.114f, i18n::T(i18n::StrId::ProgInitializingGraphics), i18n::T(i18n::StrId::ProgDirect3D11Detail));
 
-    // ---- [stage7-portable] D3D11 device selection -------------------------------
+    // ---- [portable] D3D11 device selection -------------------------------
     // 1. Hardware GPU (D3D_DRIVER_TYPE_HARDWARE), exactly as before.
     // 2. If hardware device creation fails (no usable adapter / driver) the app
     //    automatically falls back to the Microsoft WARP software rasterizer.
     // 3. --software-render or FIRELIGHT_FORCE_WARP=1 forces WARP (QA / no-GPU use).
     // Shaders are compiled at runtime with D3DCompileFromFile; WARP supports the
-    // SM 5.0 feature set the renderer needs (tested: see reports/stage7-portable).
+    // SM 5.0 feature set the renderer needs (tested: see reports/portable).
     const bool cliForceWarp = cfg.forceWarp;
     const char* envForceWarpRaw = std::getenv("FIRELIGHT_FORCE_WARP");
     const bool envForceWarp = envForceWarpRaw && envForceWarpRaw[0] && std::strcmp(envForceWarpRaw, "0") != 0;
@@ -792,7 +803,10 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
             initLog += "renderer-backend: hardware GPU rendering active.\n";
         }
     }
+    report(0.132f, i18n::T(i18n::StrId::ProgGraphicsDeviceReady),
+           i18n::T(softwareRenderer ? i18n::StrId::ProgWarpSoftwareDetail : i18n::StrId::ProgHardwareD3D11Detail));
 
+    report(0.136f, i18n::T(i18n::StrId::ProgReadingGeometry), i18n::T(i18n::StrId::ProgLogAndRackModelsDetail));
     ParsedMesh mesh = load_obj_clean(cfg.objPath);
     vertexCount = mesh.verts.size();
     meshTriangles = mesh.triangles;
@@ -803,6 +817,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         sprintf_s(buf, "OBJ: %zu verts, %d triangles, %d material groups (%s)\n", vertexCount, meshTriangles, groupCount, cfg.objPath.string().c_str());
         initLog += buf;
     }
+    report(0.158f, i18n::T(i18n::StrId::ProgLoadingMaterials), i18n::T(i18n::StrId::ProgBarkAndWoodDetail));
 
     fs::path mtlPath = cfg.objPath.parent_path() / mesh.mtllib;
     ParsedMtl pm = parse_mtl(mtlPath);
@@ -828,13 +843,15 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         materials_[i].rough = req("map_Pr", false, "roughness");
         materials_[i].ao = req("map_ao", true, "ao");
         if (!materials_[i].ao) materials_[i].ao = whiteSrv_;
+        report(0.158f + 0.060f * (float)(i + 1) / (float)pm.defs.size(), i18n::T(i18n::StrId::ProgLoadingMaterials), i18n::T(i18n::StrId::ProgLogModelTexturesDetail));
     }
 
-    // ---- [stage5-splitwood] four real split-log meshes + their PBR maps --------
+    // ---- [splitwood] four real split-log meshes + their PBR maps --------
     // The round log.obj/materials above remain loaded only for the rack boards and
     // env texture root.  Every dynamic body is drawn from one of these variants.
     {
         if (cfg.splitwoodDir.empty()) throw std::runtime_error("splitwoodDir not configured");
+        report(0.222f, i18n::T(i18n::StrId::ProgAssemblingLogs), i18n::T(i18n::StrId::ProgFourWoodsPrepareDetail));
         ParsedMtl spm = parse_mtl(cfg.splitwoodDir / L"splitwood.mtl");
         splitMaterials_.clear();
         splitMaterials_.resize(spm.defs.size());
@@ -865,7 +882,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         static const char* kSplitNames[4] = {
             "split_quarter_oak", "split_quarter_ash", "split_half_birch", "split_kindling_birch"
         };
-        // [stage7-visual] V7_CHUNKS must match firelight_render.hlsl.  A chunk is a
+        // [visual] V7_CHUNKS must match firelight_render.hlsl.  A chunk is a
         // contiguous axial slice of the raw wedge; boundary vertices are duplicated
         // per chunk so one index buffer + one draw per body/material still draws the
         // whole log.  The VS reads the chunk id per vertex and morphs that slice.
@@ -914,12 +931,17 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
                       v, out.name.c_str(), out.vertices, out.bufferVertices, out.triangles, out.groups.size(),
                       (cfg.splitwoodDir / kSplitFiles[v]).string().c_str());
             initLog += buf;
+            wchar_t pdetail[64];
+            swprintf_s(pdetail, i18n::T(i18n::StrId::ProgFourWoodsDetail), v + 1);
+            report(0.222f + 0.068f * (float)(v + 1) / 4.0f, i18n::T(i18n::StrId::ProgAssemblingLogs), pdetail);
         }
     }
+    report(0.292f, i18n::T(i18n::StrId::ProgLoadingTextures), i18n::T(i18n::StrId::ProgCharcoalAndAshDetail));
     charSrv_ = makeSrv(wic, cfg.charPath, "char palette (charred_wood)", true, false);
     ashSrv_ = makeSrv(wic, cfg.ashPath, "ash palette (burned_ground_01)", true, false);
+    report(0.312f, i18n::T(i18n::StrId::ProgLoadingTextures), i18n::T(i18n::StrId::ProgHearthMaterialsZeroDetail));
 
-    // ---- [stage3-env-final] 18 CC0 material maps for env_render.hlsl (t6..t23) ----
+    // ---- [environment] 18 CC0 material maps for env_render.hlsl (t6..t23) ----
     // Order = register order of env_render.hlsl: brick D,N,R,H,AO; rock D,N,R,H,AO;
     // ash D,N,R,H; sand D,N,R,H.  ~240 MiB VRAM, WIC decode is OnDemand (see envMakeSrv).
     {
@@ -946,8 +968,14 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         };
         fs::path texRoot = cfg.objPath.parent_path() / L"textures";   // assets/log_model/textures
         envSrvs_.clear();
-        for (const EnvTexDef& et : envTexDefs)
+        constexpr size_t kEnvTexCount = sizeof(envTexDefs) / sizeof(envTexDefs[0]);
+        for (size_t ei = 0; ei < kEnvTexCount; ++ei) {
+            const EnvTexDef& et = envTexDefs[ei];
+            wchar_t tdetail[96];
+            swprintf_s(tdetail, i18n::T(i18n::StrId::ProgHearthMaterialsDetail), ei, kEnvTexCount);
+            report(0.312f + 0.146f * (float)ei / (float)kEnvTexCount, i18n::T(i18n::StrId::ProgLoadingTextures), tdetail);
             envSrvs_.push_back(envMakeSrv(device_.Get(), ctx_.Get(), wic, texRoot / et.rel, et.label, initLog));
+        }
         char ebuf[160];
         sprintf_s(ebuf, "  env background: %zu CC0 textures bound t6..t%u (env_render.hlsl, HDR output, live-flame lights)\n",
                   envSrvs_.size(), (unsigned)(6 + envSrvs_.size() - 1));
@@ -956,13 +984,11 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
 
     // ---- shaders ----------------------------------------------------------------
     fs::path shaderDir = cfg.shaderPath.parent_path();
-    FileInclude inc(shaderDir);
     D3D_SHADER_MACRO macros[] = { { "FLB_ENABLE_RELIEF", "1" }, { nullptr, nullptr } };
-    ComPtr<ID3DBlob> vsBlob = compile_entry(cfg.shaderPath, "VSMain", "vs_5_0", macros, inc, initLog);
     // PSMain carries several dynamic loops (bodies, contacts, 8 fire lights) and the
     // shared pyrolysis include; at optimization level 3 fxc spends 20+ s optimizing
     // it.  Level 1 compiles in a fraction of that with no measurable runtime cost.
-    // [stage4-perf] FIRELIGHT_PS_OPT=0..3 is an experiment hook to compare PSMain
+    // [perf] FIRELIGHT_PS_OPT=0..3 is an experiment hook to compare PSMain
     // optimization levels at runtime (compile time vs. GPU time of the logs pass).
     UINT psOptLevel = D3DCOMPILE_OPTIMIZATION_LEVEL1;
     if (const char* po = std::getenv("FIRELIGHT_PS_OPT")) {
@@ -973,22 +999,84 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         default: break;
         }
     }
-    ComPtr<ID3DBlob> psBlob = compile_entry(cfg.shaderPath, "PSMain", "ps_5_0", macros, inc, initLog, psOptLevel);
-    ComPtr<ID3DBlob> bgVsBlob = compile_entry(cfg.shaderPath, "BgVS", "vs_5_0", macros, inc, initLog);
-    ComPtr<ID3DBlob> bgPsBlob = compile_entry(cfg.shaderPath, "BgPS", "ps_5_0", macros, inc, initLog);
-    // stage4: EnvPS flame-light loop count must match kFinalMaxFlames (56)
+    // world: EnvPS flame-light loop count must match kFinalMaxFlames (56)
     D3D_SHADER_MACRO envMacros[] = { { "FLB_ENABLE_RELIEF", "1" }, { "ENV_MAX_FLAMES", "56" }, { nullptr, nullptr } };
-    ComPtr<ID3DBlob> envPsBlob = compile_entry(cfg.shaderPath, "EnvPS", "ps_5_0", envMacros, inc, initLog);   // [stage3-env-final]
-    ComPtr<ID3DBlob> rackVsBlob = compile_entry(cfg.shaderPath, "RackVS", "vs_5_0", macros, inc, initLog);
-    ComPtr<ID3DBlob> rackPsBlob = compile_entry(cfg.shaderPath, "RackPS", "ps_5_0", macros, inc, initLog, D3DCOMPILE_OPTIMIZATION_LEVEL1);
-    ComPtr<ID3DBlob> firePsBlob = compile_entry(cfg.shaderPath, "FirePS", "ps_5_0", macros, inc, initLog);
-    ComPtr<ID3DBlob> legacyFirePsBlob = compile_entry(cfg.shaderPath, "LegacyFirePS", "ps_5_0", macros, inc, initLog);   // [legacy-fire]
-    ComPtr<ID3DBlob> contactFirePsBlob = compile_entry(cfg.shaderPath, "ContactFirePS", "ps_5_0", macros, inc, initLog);   // [stage4-contactfire]
-    ComPtr<ID3DBlob> bloomPsBlob = compile_entry(cfg.shaderPath, "BloomPS", "ps_5_0", macros, inc, initLog);
-    ComPtr<ID3DBlob> compPsBlob = compile_entry(cfg.shaderPath, "CompositePS", "ps_5_0", macros, inc, initLog);
-    // [stage4-perf] tiny HUD-overlay pass for the live swap-chain path (hud_overlay.hlsl).
-    ComPtr<ID3DBlob> hudVsBlob = compile_entry(shaderDir / "hud_overlay.hlsl", "HudOverlayVS", "vs_5_0", macros, inc, initLog);
-    ComPtr<ID3DBlob> hudPsBlob = compile_entry(shaderDir / "hud_overlay.hlsl", "HudOverlayPS", "ps_5_0", macros, inc, initLog);
+    ComPtr<ID3DBlob> vsBlob, psBlob, bgVsBlob, bgPsBlob, envPsBlob, rackVsBlob, rackPsBlob, firePsBlob,
+                   legacyFirePsBlob, contactFirePsBlob, bloomPsBlob, compPsBlob, hudVsBlob, hudPsBlob;
+
+    // [shell] Keep the exact compilation order and flags, but describe
+    // the work as data so it can run asynchronously when a progress sink is
+    // attached.  D3DCompileFromFile is blocking (PSMain alone can spend 20+ s
+    // in fxc), so running it on the UI thread would freeze the splash and make
+    // Windows mark the new window "Not Responding".  With a sink the compiler
+    // runs on one worker while the UI thread dispatches the progress/paint
+    // messages it posts.  --capture (null sink) still runs the same jobs inline.
+    struct ShaderJob {
+        i18n::StrId label;
+        bool hudOverlay;
+        const char* entry;
+        const char* target;
+        D3D_SHADER_MACRO* macros;
+        UINT optLevel;
+        ComPtr<ID3DBlob>* output;
+    };
+    const ShaderJob jobs[] = {
+        { i18n::StrId::ShaderLogVertices,         false, "VSMain",        "vs_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &vsBlob },
+        { i18n::StrId::ShaderLogMaterials,        false, "PSMain",        "ps_5_0", macros,    psOptLevel,                     &psBlob },
+        { i18n::StrId::ShaderBackgroundVertices,  false, "BgVS",          "vs_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &bgVsBlob },
+        { i18n::StrId::ShaderBackgroundPixels,    false, "BgPS",          "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &bgPsBlob },
+        { i18n::StrId::ShaderHearthLighting,      false, "EnvPS",         "ps_5_0", envMacros, D3DCOMPILE_OPTIMIZATION_LEVEL3, &envPsBlob },
+        { i18n::StrId::ShaderWoodpileVertices,    false, "RackVS",        "vs_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &rackVsBlob },
+        { i18n::StrId::ShaderWoodpilePixels,      false, "RackPS",        "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL1, &rackPsBlob },
+        { i18n::StrId::ShaderVolumetricFlame,     false, "FirePS",        "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &firePsBlob },
+        { i18n::StrId::ShaderClassicFlame,        false, "LegacyFirePS",  "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &legacyFirePsBlob },
+        { i18n::StrId::ShaderContactFire,         false, "ContactFirePS", "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &contactFirePsBlob },
+        { i18n::StrId::ShaderBloom,               false, "BloomPS",       "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &bloomPsBlob },
+        { i18n::StrId::ShaderComposite,           false, "CompositePS",   "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &compPsBlob },
+        { i18n::StrId::ShaderHudVertices,         true,  "HudOverlayVS",  "vs_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &hudVsBlob },
+        { i18n::StrId::ShaderHudPixels,           true,  "HudOverlayPS",  "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &hudPsBlob },
+    };
+    constexpr int kShaderJobCount = (int)(sizeof(jobs) / sizeof(jobs[0]));
+    auto runCompileJobs = [&]() {
+        FileInclude inc(shaderDir);
+        for (int j = 0; j < kShaderJobCount; ++j) {
+            const ShaderJob& job = jobs[j];
+            if (cfg.progress) {
+                wchar_t detail[160];
+                swprintf_s(detail, i18n::T(i18n::StrId::ProgShaderJobDetail), i18n::T(job.label), j + 1, kShaderJobCount);
+                report(0.462f + 0.408f * (float)j / (float)kShaderJobCount, i18n::T(i18n::StrId::ProgCompilingShaders), detail);
+            }
+            *job.output = compile_entry(job.hudOverlay ? shaderDir / L"hud_overlay.hlsl" : cfg.shaderPath,
+                                        job.entry, job.target, job.macros, inc, initLog, job.optLevel);
+            if (cfg.progress) {
+                wchar_t detail[160];
+                swprintf_s(detail, i18n::T(i18n::StrId::ProgShaderDoneDetail), i18n::T(job.label), j + 1, kShaderJobCount);
+                report(0.462f + 0.408f * (float)(j + 1) / (float)kShaderJobCount, i18n::T(i18n::StrId::ProgCompilingShaders), detail);
+            }
+        }
+    };
+    if (cfg.progress) {
+        std::exception_ptr compileError;
+        std::thread compiler([&]() {
+            try { runCompileJobs(); } catch (...) { compileError = std::current_exception(); }
+        });
+        HANDLE done = static_cast<HANDLE>(compiler.native_handle());
+        for (;;) {
+            if (WaitForSingleObject(done, 12) == WAIT_OBJECT_0) break;
+            MsgWaitForMultipleObjects(1, &done, FALSE, 12, QS_ALLINPUT);
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) continue;   // splash must not stop the compile wait
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        compiler.join();
+        if (compileError) std::rethrow_exception(compileError);
+    } else {
+        runCompileJobs();
+    }
+    report(0.874f, i18n::T(i18n::StrId::ProgSettingUpGraphics), i18n::T(i18n::StrId::ProgShadersAndBuffersDetail));
     check(device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_), "CreateVertexShader(log)");
     check(device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps_), "CreatePixelShader(log)");
     check(device_->CreateVertexShader(bgVsBlob->GetBufferPointer(), bgVsBlob->GetBufferSize(), nullptr, &bgVS_), "CreateVertexShader(bg)");
@@ -998,7 +1086,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     check(device_->CreatePixelShader(rackPsBlob->GetBufferPointer(), rackPsBlob->GetBufferSize(), nullptr, &rackPS_), "CreatePixelShader(rack)");
     check(device_->CreatePixelShader(firePsBlob->GetBufferPointer(), firePsBlob->GetBufferSize(), nullptr, &firePS_), "CreatePixelShader(fire)");
     check(device_->CreatePixelShader(legacyFirePsBlob->GetBufferPointer(), legacyFirePsBlob->GetBufferSize(), nullptr, &legacyFirePS_), "CreatePixelShader(legacy fire)");   // [legacy-fire]
-    check(device_->CreatePixelShader(contactFirePsBlob->GetBufferPointer(), contactFirePsBlob->GetBufferSize(), nullptr, &contactFirePS_), "CreatePixelShader(contact fire)");   // [stage4-contactfire]
+    check(device_->CreatePixelShader(contactFirePsBlob->GetBufferPointer(), contactFirePsBlob->GetBufferSize(), nullptr, &contactFirePS_), "CreatePixelShader(contact fire)");   // [contact fire]
     check(device_->CreatePixelShader(bloomPsBlob->GetBufferPointer(), bloomPsBlob->GetBufferSize(), nullptr, &bloomPS_), "CreatePixelShader(bloom)");
     check(device_->CreatePixelShader(compPsBlob->GetBufferPointer(), compPsBlob->GetBufferSize(), nullptr, &compPS_), "CreatePixelShader(composite)");
     check(device_->CreateVertexShader(hudVsBlob->GetBufferPointer(), hudVsBlob->GetBufferSize(), nullptr, &hudVS_), "CreateVertexShader(hud overlay)");
@@ -1013,7 +1101,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         { "TEXCOORD", 1, DXGI_FORMAT_R32_UINT,         0, (UINT)offsetof(Vertex, chunk), D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
     check(device_->CreateInputLayout(il, 6, vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), &layout_), "CreateInputLayout");
-    // stage4 rack boards: POSITION, NORMAL, TEXCOORD0, COLOR0
+    // world rack boards: POSITION, NORMAL, TEXCOORD0, COLOR0
     D3D11_INPUT_ELEMENT_DESC ril[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, (UINT)offsetof(RackVertex, p), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT, 0, (UINT)offsetof(RackVertex, n), D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -1050,7 +1138,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     ba.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     ba.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     check(device_->CreateBlendState(&ba, &blendAdd_), "CreateBlendState(additive)");
-    // [stage4-perf] premultiplied-alpha blend for the cached HUD overlay (ONE + INV_SRC_ALPHA).
+    // [perf] premultiplied-alpha blend for the cached HUD overlay (ONE + INV_SRC_ALPHA).
     D3D11_BLEND_DESC bp = ba;
     bp.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
     bp.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
@@ -1081,11 +1169,11 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     D3D11_BUFFER_DESC fbd{}; fbd.ByteWidth = sizeof(FlameAuxCB); fbd.Usage = D3D11_USAGE_DYNAMIC;
     fbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; fbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     check(device_->CreateBuffer(&fbd, nullptr, &flameCB_), "CreateBuffer(FlameCB)");
-    // [stage6-light] b3 bounce-light constant buffer (contact-rooted fire lighting).
+    // [lighting] b3 bounce-light constant buffer (contact-rooted fire lighting).
     D3D11_BUFFER_DESC bbd{}; bbd.ByteWidth = sizeof(BounceAuxCB); bbd.Usage = D3D11_USAGE_DYNAMIC;
     bbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     check(device_->CreateBuffer(&bbd, nullptr, &bounceCB_), "CreateBuffer(BounceCB)");
-    // [stage5-splitwood] VS b2: a tiny immutable constant buffer per body slot.
+    // [splitwood] VS b2: a tiny immutable constant buffer per body slot.
     // One DrawIndexedInstanced(...,1,...) per body shares all per-body GPU arrays.
     for (int bi = 0; bi < kFinalMaxBodies; ++bi) {
         const uint32_t slotData[4] = { (uint32_t)bi, 0u, 0u, 0u };
@@ -1101,13 +1189,13 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     check(device_->CreateBuffer(&rbd, nullptr, &rackVB_), "CreateBuffer(rack VB)");
     {
         char buf[256];
-        sprintf_s(buf, "FrameCB(stage4): %zu bytes (%d full-quaternion bodies: pose/dims/thermal/quat/xform + %d contact slots + %d flame slots)\n",
+        sprintf_s(buf, "FrameCB(world): %zu bytes (%d full-quaternion bodies: pose/dims/thermal/quat/xform + %d contact slots + %d flame slots)\n",
                   sizeof(FinalFrameCB), kFinalMaxBodies, kFinalMaxBodies * kFinalContactsPerBody, kFinalMaxFlames);
         initLog += buf;
         sprintf_s(buf, "FlameCB: %zu bytes; fuel volume %dx%dx%d R32_FLOAT; fire raymarch %d steps, gain %.2f, sigma %.2f, bloom %.2f/%.2f\n",
                   sizeof(FlameAuxCB), kFuelW, kFuelH, kFuelD, kFireSteps, kFireGain, kFireSigma, kBloomTight, kBloomWide);
         initLog += buf;
-        sprintf_s(buf, "BounceCB(stage6-light): %zu bytes, %d contact-rooted point/short-line lights (b3)\n",
+        sprintf_s(buf, "BounceCB(lighting): %zu bytes, %d contact-rooted point/short-line lights (b3)\n",
                   sizeof(BounceAuxCB), kFinalMaxBounceLights);
         initLog += buf;
     }
@@ -1127,7 +1215,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
 
     createTargets();
     updateCamera();
-    // [stage4-perf] optional GPU timestamp instrumentation (off unless FIRELIGHT_PROFILE is set).
+    // [perf] optional GPU timestamp instrumentation (off unless FIRELIGHT_PROFILE is set).
     profileGpu = (std::getenv("FIRELIGHT_PROFILE") != nullptr);
     if (profileGpu) {
         D3D11_QUERY_DESC qd{};
@@ -1154,6 +1242,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         }
         initLog += (profileGpu ? "  [perf] GPU timestamp profiling enabled\n" : "  [perf] GPU timestamp queries unavailable\n");
     }
+    report(0.889f, i18n::T(i18n::StrId::ProgGraphicsReady), i18n::T(i18n::StrId::ProgSceneAndMaterialsDetail));
     initMs = qpc_ms() - tInit;
 }
 
@@ -1366,7 +1455,7 @@ void FinalRenderer::buildFuelVolume(const GameRenderState& st, int nf,
 void FinalRenderer::resize(int w, int h) {
     if (w < 8 || h < 8 || (w == width_ && h == height_)) return;
     width_ = w; height_ = h;
-    // [stage4-perf] A flip-model swap chain must be resized together with the offscreen
+    // [perf] A flip-model swap chain must be resized together with the offscreen
     // targets; every reference to its back buffers has to be released first.
     if (swapChain_) {
         backbufferRtv_.Reset();
@@ -1387,7 +1476,7 @@ void FinalRenderer::resize(int w, int h) {
 }
 
 // -----------------------------------------------------------------------------
-// [stage4-perf] Live presentation: DXGI flip-model swap chain + cached GPU HUD layer.
+// [perf] Live presentation: DXGI flip-model swap chain + cached GPU HUD layer.
 // -----------------------------------------------------------------------------
 void FinalRenderer::createHudResources() {
     hudBaseTex_.Reset(); hudBaseSrv_.Reset(); hudOverlayTex_.Reset(); hudOverlaySrv_.Reset();
@@ -1487,7 +1576,7 @@ bool FinalRenderer::consumeGpuProfile(double outAvgMs[7], int& outSamples) {
 }
 
 // Camera and logical-canvas fit.
-// [stage4-polish] Round61 Visual QA: the old zoom-0.68 framing left the hearth
+// [polish] Round61 Visual QA: the old zoom-0.68 framing left the hearth
 // small in the lower-left quarter and ~45 % of the picture was empty brick wall.
 // Two framings of ONE camera eye (az 2, el 15, dist 2.0 m, fov 31, target
 // (0.46, 0.25, 0)) share the ray-marched environment:
@@ -1539,7 +1628,7 @@ void FinalRenderer::updateCamera(int viewMode) {
     // session (final_frame.h) so the native selftest and the D3D app agree bit for bit.
     {
         float rx = 1.0f, ry = 0.0f, rz = 0.0f;
-        Stage4CameraRightAxis(kStage4CameraAzimuthDeg, rx, ry, rz);
+        CameraRightAxis(kCameraAzimuthDeg, rx, ry, rz);
         camRight_ = { rx, ry, rz };
     }
 }
@@ -1567,6 +1656,17 @@ bool FinalRenderer::screenToWorldPlane(float lx, float ly, float planeY, float& 
     return std::isfinite(wx) && std::isfinite(wz);
 }
 
+bool FinalRenderer::screenToWorldRay(float lx, float ly, float& ox, float& oy, float& oz, float& fx, float& fy, float& fz) const {
+    const float nx = lx / 1600.0f * 2.0f - 1.0f;
+    const float ny = 1.0f - ly / 900.0f * 2.0f;
+    XMFLOAT3 farP;
+    XMStoreFloat3(&farP, XMVector3TransformCoord(XMVectorSet(nx, ny, 1.0f, 1.0f), XMLoadFloat4x4(&invViewProj_)));
+    if (!std::isfinite(farP.x) || !std::isfinite(farP.y) || !std::isfinite(farP.z)) return false;
+    ox = eye_.x; oy = eye_.y; oz = eye_.z;
+    fx = farP.x; fy = farP.y; fz = farP.z;
+    return true;
+}
+
 // -----------------------------------------------------------------------------
 // Frame
 // -----------------------------------------------------------------------------
@@ -1574,7 +1674,7 @@ void FinalRenderer::render(const GameRenderState& st) { renderInternal(st, false
 void FinalRenderer::renderLive(const GameRenderState& st, const std::vector<uint8_t>* hudOverlayPixels, const std::vector<uint8_t>* hudBasePixels) { renderInternal(st, true, hudOverlayPixels, hudBasePixels); }
 void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const std::vector<uint8_t>* hudOverlayPixels, const std::vector<uint8_t>* hudBasePixels) {
     const double tRender0 = qpc_ms();
-    // [stage4-polish] per-state framing: wide while interacting, fire hero close-up
+    // [polish] per-state framing: wide while interacting, fire hero close-up
     // when the hearth is burning / burned out.  Keeps viewProj_ in sync for HUD
     // projection and screenToWorldPlane() (mouse aim always runs in wide mode).
     updateCamera(st.viewMode);
@@ -1586,7 +1686,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     int fireBodies = 0;         // logs that are active members or terminal embers (not rack spares)
     for (int i = 0; i < nb; ++i) {
         if (st.bodyPose[i].w > 0.5f) continue;                       // held: not in the hearth
-        // [stage7-gameplay] Drive the fire budget from the CORE per-log combustion
+        // [gameplay] Drive the fire budget from the CORE per-log combustion
         // channels instead of bodyXform.y: core sets bodyXform.y = 0 for a CONSUMED
         // log (it is no longer a fire member), so gating on it alone would drop
         // bgFire to zero at the exact moment the last log becomes an ember bed.
@@ -1596,7 +1696,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         if (active) {
             float b = std::clamp(st.bodyFuel[i].x, 0.0f, 1.0f);      // core per-log burn
             float h = std::clamp(st.bodyThermal[i].x, 0.0f, 1.0f);   // live contact heat
-            // [stage7-visual] The firebox spill heats up with the first few percent
+            // [visual] The firebox spill heats up with the first few percent
             // of the 600 s-normalised burn (it used to assume a 46 s burn where
             // 0.06..0.42 was the visible ignition ramp).
             float p = std::clamp((b - 0.004f) / 0.11f, 0.0f, 1.0f);
@@ -1605,7 +1705,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             meanHeat += h;
             ++fireBodies;
         } else if (consumed) {
-            // [stage7-gameplay] Terminal embers: fully converted (maturity 1) and a
+            // [gameplay] Terminal embers: fully converted (maturity 1) and a
             // warm firebox that decays with residual emberHeat (fuel.w), reaching
             // the same ~0.97 budget the active ramp had at consumption -> no pop.
             float emb = std::clamp(st.bodyFuel[i].w, 0.0f, 1.0f);   // residual emberHeat
@@ -1631,22 +1731,22 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         data.bodyThermal[i] = (i < nb) ? st.bodyThermal[i] : XMFLOAT4{ 0, 0, 0, 0 };
         data.bodyQuat[i] = (i < nb) ? st.bodyQuat[i] : XMFLOAT4{ 0, 0, 0, 1 };
         data.bodyXform[i] = (i < nb) ? st.bodyXform[i] : XMFLOAT4{ 0, 0, 0, 0 };
-        // [stage7-gameplay] per-log combustion channels -> GPU (ember heat, age, flags)
+        // [gameplay] per-log combustion channels -> GPU (ember heat, age, flags)
         data.bodyFuel[i] = (i < nb) ? st.bodyFuel[i] : XMFLOAT4{ 0, 0, 0, 0 };
         data.bodyFuelInfo[i] = (i < nb) ? st.bodyFuelInfo[i] : XMFLOAT4{ 0, 0, 0, 0 };
         for (int k = 0; k < kFinalContactsPerBody; ++k)
             data.bodyContact[i * kFinalContactsPerBody + k] = (i < nb) ? st.bodyContact[i * kFinalContactsPerBody + k] : XMFLOAT4{ 0, 0, 0, 0 };
-        // [stage9-char] per-contact hotness / kind / weight / partner -> GPU
+        // [char] per-contact hotness / kind / weight / partner -> GPU
         for (int k = 0; k < kFinalContactsPerBody; ++k)
             data.bodyContactHeat[i * kFinalContactsPerBody + k] = (i < nb) ? st.bodyContactHeat[i * kFinalContactsPerBody + k] : XMFLOAT4{ 0, 2, 0, 0 };
     }
-    // stage4: every live body is drawn from its simulated pose.  The held log
+    // world: every live body is drawn from its simulated pose.  The held log
     // is one of these instances (pose.w = 1); there is no extra aim-only ghost.
     for (int i = 0; i < kFinalMaxFlames; ++i) {
         data.flamePos[i] = (i < nf) ? st.flamePos[i] : XMFLOAT4{ 0, 0, 0, 0 };
         data.flameData[i] = (i < nf) ? st.flameData[i] : XMFLOAT4{ 0, 0, 0, 0 };
     }
-    // [stage9-char] Optional diagnostic frame dump for the mask / contact-
+    // [char] Optional diagnostic frame dump for the mask / contact-
     // correlation metrics (FIRELIGHT_FRAME_DUMP=<path>): header {magic, cb bytes,
     // width, height} + the exact FinalFrameCB that is about to be uploaded.
     // Off by default; deterministic; never read by gameplay.
@@ -1672,9 +1772,9 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     };
 
     // ---- per-frame fuel volume from the contact-rooted flame particles ------------
-    // [stage4-perf] The legacy analytic fire (LF_MODE > 0, the default) never samples the
+    // [perf] The legacy analytic fire (LF_MODE > 0, the default) never samples the
     // CPU-voxelised 3D fuel texture.  Skip the 225k-voxel rebuild + 0.9 MB texture upload
-    // unless the Stage III FirePS path or the FLAME_DEBUG diagnostics actually need it.
+    // unless the legacy FirePS path or the FLAME_DEBUG diagnostics actually need it.
     // (Pixels are unchanged: lastFuelMax_ only feeds gFireB.x, read by FirePS, not by LegacyFirePS.)
     const bool legacyFirePath = flameTune("LF_MODE", 1.0f) > 0.5f;
     const bool fuelNeeded = !legacyFirePath || std::getenv("FLAME_DEBUG") != nullptr || std::getenv("FLAME_DEBUG_DUMP") != nullptr;
@@ -1718,16 +1818,16 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     static const float tuneBaseT = flameTune("FLAME_BASE_TEMP", kBaseTemp);
     aux.fireC = { tuneBaseD, tuneBaseT, 0.0f, bedMaturity };   // .w = ash-bed burn maturity (stage3-char)
     // [legacy-fire] final-v13 fire bridge parameters. Development-only env hooks:
-    //   LF_MODE 0=current Stage III FirePS, 1=legacy deepFolds (default), 2=legacy plain
+    //   LF_MODE 0=current legacy FirePS, 1=legacy deepFolds (default), 2=legacy plain
     //   LF_GAIN fireSample gain, LF_EXT extinction scale, LF_TRIM fixed composite trim
-    //   LF_SCALE Stage III metres per legacy metre, LF_OFFX/Y/Z legacy-space offset
+    //   LF_SCALE legacy metres per legacy metre, LF_OFFX/Y/Z legacy-space offset
     //   LF_STEPS raymarch steps (8..160), LF_BLOOM_T / LF_BLOOM_W legacy bloom weights
     static const float tuneLegacyMode = flameTune("LF_MODE", 1.0f);
     // Tuned prototype defaults = candidate v12 of reports/stage3-legacy-fire:
     // gain 0.85, extinction x0.8, volume scale 0.70, offZ -0.0121, bloom 0.06/0.07.
-    // [stage4-perf] Ray-march samples 88 -> 56 (LF_STEPS can still override, 8..160):
+    // [perf] Ray-march samples 88 -> 56 (LF_STEPS can still override, 8..160):
     // measured vs 88 at 1440x810 burning bt2.5/bt5.0: PSNR 57.1/55.9 dB, SSIM 0.99988/
-    // 0.99992, mean abs diff 0.040/255, Y'>=240 pixel count still 0 (see reports/stage4-perf).
+    // 0.99992, mean abs diff 0.040/255, Y'>=240 pixel count still 0 (see reports/perf).
     static const float tuneLegacyGain = flameTune("LF_GAIN", 0.85f);
     static const float tuneLegacyExt = flameTune("LF_EXT", 0.80f);
     static const float tuneLegacyTrim = flameTune("LF_TRIM", 1.0f);
@@ -1742,7 +1842,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     // volume with the placed pile centroid relative to the canonical settled pile;
     // LF_ANCHOR=0 keeps the prototype's fixed canonical offset.
     static const float tuneLegacyAnchor = flameTune("LF_ANCHOR", 1.0f);
-    // Stage III reference centroid of the canonical settled 7-log DOF pile, used
+    // legacy reference centroid of the canonical settled 7-log DOF pile, used
     // ONLY when the host has not supplied a fire anchor (st.fireRefValid).
     static const float kLegacyRefCx = 0.00419f, kLegacyRefCy = 0.08752f, kLegacyRefCz = -0.02500f;
     XMFLOAT3 pileC{}, pileMin{}, pileMax{};
@@ -1751,7 +1851,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     const float refCy = st.fireRefValid ? st.fireRef.y : kLegacyRefCy;
     const float refCz = st.fireRefValid ? st.fireRef.z : kLegacyRefCz;
     // [legacy-fire] Ignition ramp.  The final-v13 fire volume is a fixed, fully
-    // developed hearth fire; Stage III must not show it before ignition or while
+    // developed hearth fire; legacy must not show it before ignition or while
     // the fire is still small/dying.  Modulate its gain by the live mean burn
     // progress and mean body heat so the overlay follows the game's lifecycle
     // (ready/empty/aim -> no fire, bt2 -> partial, bt5+ -> full, burnout -> fade).
@@ -1771,7 +1871,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     const float legacySc = 1.0f / std::max(tuneLegacyScale, 0.05f);
     float legacyOffX = tuneLegacyOffX, legacyOffY = tuneLegacyOffY, legacyOffZ = tuneLegacyOffZ;
     if (tuneLegacyAnchor > 0.5f && hearthLogs > 0) {
-        // stage4: anchor to the live centroid of the HEARTH logs relative to the
+        // world: anchor to the live centroid of the HEARTH logs relative to the
         // centroid captured at ignition (fireRef).  Rack spares are ignored.
         legacyOffX += legacySc * (refCx - pileC.x);
         legacyOffY += legacySc * (refCy - pileC.y);
@@ -1779,7 +1879,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     }
     // Development-only anchor trace (stderr; never affects rendering).
     static int dbgLegacyAnchorOnce = 0;
-    if (std::getenv("LF_STAGE4_TRACE") && dbgLegacyAnchorOnce++ == 0) {
+    if (std::getenv("LF_WORLD_TRACE") && dbgLegacyAnchorOnce++ == 0) {
         fprintf(stderr, "S4FIRE hearthLogs=%d centroid=(%.5f,%.5f,%.5f) ref=(%.5f,%.5f,%.5f) valid=%d ramp=%.4f off=(%.5f,%.5f,%.5f) gain=%.4f\n",
                 hearthLogs, pileC.x, pileC.y, pileC.z, refCx, refCy, refCz, (int)st.fireRefValid, legacyRamp,
                 legacyOffX, legacyOffY, legacyOffZ, tuneLegacyGain * legacyRamp);
@@ -1788,31 +1888,31 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     aux.legacyMap1 = { tuneLegacyGain * legacyRamp, tuneLegacyExt, tuneLegacyTrim, tuneLegacyMode };
     if (tuneLegacyMode > 0.5f) {
         aux.fireA.z = std::clamp(tuneLegacySteps, 8.0f, 160.0f);   // legacy march uses gFireA.z too
-        aux.fireB.y = tuneLegacyBloomT;                            // legacy bloom weights replace the Stage III ones
+        aux.fireB.y = tuneLegacyBloomT;                            // legacy bloom weights replace the legacy ones
         aux.fireB.z = tuneLegacyBloomW;
     }
-    // [stage4-contactfire] Contact-rooted fire (default CF_MODE=1).  It replaces
+    // [contact fire] Contact-rooted fire (default CF_MODE=1).  It replaces
     // the visible legacy final-v13 volume: the march is evaluated directly from
     // the tongue roots in st.rootPos/rootData/rootShape (real Jolt contact
     // points, filled by GameSession::UpdateFireRoots).  CF_MODE=0 restores the
     // legacy centroid-anchored volume for A/B captures with the same exe.
     static const float tuneContactMode = flameTune("CF_MODE", 1.0f);
-    // [stage6-fire] emission gain 0.92 -> 0.82: the on-screen flame is smaller inside
+    // [fire] emission gain 0.92 -> 0.82: the on-screen flame is smaller inside
     // the larger sampling volume (shorter/narrower tongues, see UpdateFireRoots, plus a
     // lower emission amplitude so the dim outer skirts fall into the fade of the skirt).
     static const float tuneContactGain = flameTune("CF_GAIN", 0.82f);
-    // [stage5-final] 96 -> 56 samples on the merged contact+split candidate.
-    // [stage6-final] 56 -> 44 after the three-way merge: the sideways Stage VI-throw
-    // pile exposes 30 real contact roots (vs 25 at Stage V) inside the enlarged soft
-    // bounds from Stage VI-fire, raising the 56-step fire pass from ~8.56 ms to
+    // [final] 96 -> 56 samples on the merged contact+split candidate.
+    // [final] 56 -> 44 after the three-way merge: the sideways earlier-throw
+    // pile exposes 30 real contact roots (vs 25 at earlier) inside the enlarged soft
+    // bounds from earlier-fire, raising the 56-step fire pass from ~8.56 ms to
     // ~11.0 ms and pushing the 16.67 ms vsync budget. At 44 the merged exe restores
-    // burning uncapped FPS to the Stage V baseline (59.06 vs 59.07 mean) and vsync
+    // burning uncapped FPS to the earlier baseline (59.06 vs 59.07 mean) and vsync
     // to 54.0 vs 53.4 mean in this session. Quality A/B at 1600x900 (44 vs 56):
     // bt2.5 PSNR 58.03 dB / SSIM8 0.999750, bt5.0 55.10 dB / 0.999290,
     // bt7.0 54.15 dB / 0.999312; zero clipped pixels, smoke and light unchanged.
-    // See reports/stage6-final/README.md. CF_STEPS still overrides 8..160 for experiments.
-    // [stage6-perf] Sampler count stays 44 (quality unchanged vs stage6-final). The
-    // speed-up comes from the reports/stage6-perf shader-loop work: a conservative
+    // See reports/final/README.md. CF_STEPS still overrides 8..160 for experiments.
+    // [perf] Sampler count stays 44 (quality unchanged vs final). The
+    // speed-up comes from the reports/perf shader-loop work: a conservative
     // per-root reach reject before sway/pow, lazy shared turbulence, CPU-packed
     // 1/H, a squared ellipse test and moving radialWin past the dRaw reject.
     // Measured at 1440x810 vsync (mean of burning windows): fire 9.06 -> 7.25 ms, total
@@ -1830,7 +1930,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         aux.legacyMap1 = { tuneContactGain, tuneContactExt, tuneLegacyTrim, 1.0f }; // .w>0.5 keeps the fixed composite trim
         aux.fireB.y = tuneLegacyBloomT;
         aux.fireB.z = tuneLegacyBloomW;
-        // [stage6-fire] the contact shader writes smoke coverage in the fire target alpha.
+        // [fire] the contact shader writes smoke coverage in the fire target alpha.
         aux.smoke = { 0.0f, 0.0f, 0.0f, 1.0f };
         const int nr = std::clamp(st.rootCount, 0, kFinalMaxFireRoots);
         static const float tuneContactMerge = flameTune("CF_MERGE", 1.00f);   // plume convergence toward the crown axis
@@ -1852,7 +1952,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         float tipMaxY = -1.0e9f, footMinY = 1.0e9f;
         for (int j = 0; j < nr; ++j) {
             aux.rootPos[j] = st.rootPos[j];
-            // [stage6-perf] GPU-facing copy packs 1/H into .w (the shader never
+            // [perf] GPU-facing copy packs 1/H into .w (the shader never
             // reads "kind"); cfFireSample turns the per-root height division
             // into a multiply.  st.rootData itself keeps kind in .w for the
             // bounce-light clustering below.
@@ -1868,7 +1968,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             bmin.z = std::min(bmin.z, rp.z - 0.06f); bmax.z = std::max(bmax.z, rp.z + 0.06f);
             bmin.y = std::min(bmin.y, rp.y - 0.006f); bmax.y = std::max(bmax.y, rp.y + rdta.x * 1.02f);
             // conservative per-root bounds from the actual tongue formula.
-            // [stage6-fire] the radial reach is CF_RADIAL_MAX r (was 1.75 r), i.e. the
+            // [fire] the radial reach is CF_RADIAL_MAX r (was 1.75 r), i.e. the
             // complete soft skirt is enclosed, and the whole box gets an extra margin.
             for (int k = 0; k <= 16; ++k) {
                 const float h = std::min((float)k / 16.0f, 1.0f);
@@ -1890,7 +1990,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             bmax.y = tipMaxY + kCfBoxMarginTop;
             aux.boxMin = { bmin.x, bmin.y, bmin.z, 0.0f };
             aux.boxMax = { bmax.x, bmax.y, bmax.z, 0.0f };
-            // [stage6-fire] smoke plume: born just above the tallest tongue support (all
+            // [fire] smoke plume: born just above the tallest tongue support (all
             // flame density is zero for y > tipMaxY) and fading inside the arch opening.
             const float archTop = -0.23133333f + std::sqrt(std::max(0.81133333f * 0.81133333f - crownX * crownX, 0.0f));
             const float smokeTop = std::min(0.535f, archTop - 0.060f);
@@ -1915,7 +2015,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     aux.postB = { 0.0f, 0.0f, 1.0f / (float)std::max(1, fireW_), 1.0f / (float)std::max(1, fireH_) };
 
     // ========================================================================
-    // [stage6-light] Contact-rooted fire bounce lights (BounceCB, b3).
+    // [lighting] Contact-rooted fire bounce lights (BounceCB, b3).
     // Up to 12 point lights clustered from the burning contact roots (on the same
     // tongue curve the contact fire raymarches) + up to 4 short-line lights on the
     // hot top surfaces of the burning logs.  Every flux is inverse-square with a
@@ -1925,14 +2025,14 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     BounceAuxCB bounce{};
     int fbRootLights = 0, fbTopLights = 0;
     {
-        // [round64-tune / Stage VI-final r2] Bounded second calibration after visual review
+        // [round64-tune / earlier-final r2] Bounded second calibration after visual review
         // of r1 ("overdone yellow-gold glaze, soot/shadow lost"). Compared with r1 defaults
         // (0.095/0.056/0.23/2.80/1.25/0.060/0.070, sheen target 0.36, top spec 1.0):
         // root/top flux x0.86/x0.75, diffuse x0.89, specular x0.80, sheen x0.64, bounce
         // x0.72, rim x0.63, top-line specular x0.60 (col.w), rougher sheen target (0.36 ->
         // 0.52) and +0.05..0.08 roughness on fire-lit surfaces. Net added lighting ~0.56x r1:
         // dark matte soot restored while warm pools and soft highlights remain. This is the
-        // experiments/stage6-light r2 calibration (exe 318B37A3...8F96), merged value-for-value.
+        // experiments/lighting r2 calibration (exe 318B37A3...8F96), merged value-for-value.
         static const float fbRootFlux   = flameTune("FB_ROOT_FLUX", 0.082f);
         static const float fbTopFlux    = flameTune("FB_TOP_FLUX", 0.042f);
         static const float fbDiffGain   = flameTune("FB_DIFF", 0.205f);
@@ -1945,7 +2045,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         static const float fbOldGain    = flameTune("FB_OLD", 0.0f);
         static const float fbRootSoft   = flameTune("FB_SOFT", 0.018f);
         // 9 strongest root clusters + 3 hottest log-top short lines = 12 lights (the 3060
-        // vsync budget; see reports/stage6-light README performance section).
+        // vsync budget; see reports/lighting README performance section).
         static const float fbRootCount  = flameTune("FB_ROOT_COUNT", 9.0f);
         static const float fbTopCount   = flameTune("FB_TOP_COUNT", 3.0f);
         static const float fbLogCount   = flameTune("FB_LOG_LIGHTS", 8.0f);   // logs pass: all tops + strongest roots
@@ -2039,7 +2139,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         }
         // Hot top surfaces of the burning logs: short-line lights along the log axis,
         // hugging the upward-facing bark at radius*0.86 (same frame as UpdateFlames).
-        // (only while real contact roots burn: BurnedOut keeps the Stage V legacy look)
+        // (only while real contact roots burn: BurnedOut keeps the earlier legacy look)
         if (contactFireOn && fbRootLights > 0 && nb > 0 && fbTopCount > 0.5f) {
             struct TopL { int i; float flux, hot; };
             TopL tops[16]; int nt = 0;
@@ -2069,7 +2169,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
                 float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
                 if (rl < 0.15f) { rx = 0.0f; ry = 1.0f; rz = 0.0f; rl = 1.0f; }
                 rx /= rl; ry /= rl; rz /= rl;
-                // [stage8-burnfix] bodyDims.x/y are the EFFECTIVE (burn-scaled)
+                // [burn geometry] bodyDims.x/y are the EFFECTIVE (burn-scaled)
                 // radius / length shared with the Jolt hull and VSMain.  There
                 // is no separate visual drop or shrink mirror any more: this
                 // short-line light hugs the same surface the flame sparks use.
@@ -2104,12 +2204,12 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             for (int k = 0; k < fbNRoots; ++k) { tp[m] = bounce.pos[k]; tc[m] = bounce.col[k]; ta[m] = bounce.axis[k]; ++m; }
             for (int k = 0; k < bi; ++k) { bounce.pos[k] = tp[k]; bounce.col[k] = tc[k]; bounce.axis[k] = ta[k]; }
         }
-        // [stage7-visual, stage7-gameplay GPU/heat merge] Ember-bed glow: once a
+        // [visual, gameplay GPU/heat merge] Ember-bed glow: once a
         // log is mostly consumed its flame roots have gone, but the low coal heap
         // must keep warming the ash, hearth stone and firebox.  One deterministic,
         // slow-breathing low point light per hearth log sits in its heap.  The
         // drive is HEAT, not progress: an ACTIVE log ramps the ember light over the
-        // final fifth of its own burn (burn 0.78..0.97, as stage7-visual did), and a
+        // final fifth of its own burn (burn 0.78..0.97, as visual did), and a
         // CONSUMED log uses the core's residual emberHeat (bodyFuel.w), which decays
         // exp(-t/180) after burnout -> warm tail on the ramp, dark cold ash later.
         // (Core sets bodyXform.y = 0 for consumed logs, so gating on xform.y would
@@ -2148,7 +2248,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         // While any contact-rooted flame burns, the new lights replace the legacy
         // 8-column/56-particle loop (its gain is fbOldGain, default 0).  With no live
         // roots but residual embers (BurnedOut, extinct states) the legacy particle
-        // lights stay at gain 1.0, so those states keep the accepted Stage V look.
+        // lights stay at gain 1.0, so those states keep the accepted earlier look.
         const float fbLegacyGain = (bi > 0) ? fbOldGain : 1.0f;
         bounce.params = { (float)bi, (float)logLightCount, fbDiffGain, fbSpecGain };
         bounce.params2 = { fbSheenGain, fbBounceGain, fbRimGain, fbLegacyGain };
@@ -2238,7 +2338,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     uploadBounce();
 
     // ---- pass 1: fireplace environment backdrop (EnvPS) -> linear HDR scene (no depth write) ----
-    // [stage3-env-final] env_render.hlsl is compiled with ENV_HDR_OUTPUT / ENV_LIVE_FLAMES and
+    // [environment] env_render.hlsl is compiled with ENV_HDR_OUTPUT / ENV_LIVE_FLAMES and
     // returns linear radiance into hdrScene; CompositePS applies exposure + ACES-like tone map
     // + gamma + vignette once for scene + fire + bloom.  Its 18 CC0 maps are bound at t6..t23
     // for this draw only and unbound immediately after (pass 3 reuses t6 for fuel, t11 for depth).
@@ -2256,7 +2356,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         ctx_->OMSetBlendState(blendOpaque_.Get(), nullptr, 0xffffffff);
         ctx_->OMSetDepthStencilState(depthOff_.Get(), 0);
         ctx_->VSSetShader(bgVS_.Get(), nullptr, 0);
-        ctx_->PSSetShader(envPS_.Get(), nullptr, 0);   // [stage3-env-final] was: bgPS_
+        ctx_->PSSetShader(envPS_.Get(), nullptr, 0);   // [environment] was: bgPS_
         ID3D11ShaderResourceView* envSrvPtrs[18] = {};
         for (size_t k = 0; k < envSrvs_.size() && k < 18; ++k) envSrvPtrs[k] = envSrvs_[k].Get();
         ctx_->PSSetShaderResources(6, 18, envSrvPtrs);
@@ -2267,7 +2367,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     profMark(1);
 
     // ---- pass 2: instanced split logs -> linear HDR scene -----------------------
-    // [stage5-splitwood] Each variant has its own real wedge geometry buffers.  A
+    // [splitwood] Each variant has its own real wedge geometry buffers.  A
     // small VS structured buffer remaps draw instance 0..count-1 to the original
     // body slot, so the per-body pose/thermal arrays stay unchanged.
     {
@@ -2302,7 +2402,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
                 }
             }
         }
-        // ---- stage4: right-hand firewood rack boards at the Jolt static colliders ----
+        // ---- world: right-hand firewood rack boards at the Jolt static colliders ----
         if (st.rackBoxCount > 0) {
             const int nboxes = std::min(st.rackBoxCount, kFinalMaxRackBoxes);
             D3D11_MAPPED_SUBRESOURCE rm{};
@@ -2346,8 +2446,8 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         ctx_->OMSetDepthStencilState(depthOff_.Get(), 0);
         ctx_->OMSetBlendState(blendOpaque_.Get(), nullptr, 0xffffffff);
         ctx_->VSSetShader(bgVS_.Get(), nullptr, 0);
-        // [legacy-fire] select the final-v13 analytic overlay or the Stage III fuel FirePS;
-        // [stage4-contactfire] CF_MODE=1 selects the contact-rooted ContactFirePS instead.
+        // [legacy-fire] select the final-v13 analytic overlay or the legacy fuel FirePS;
+        // [contact fire] CF_MODE=1 selects the contact-rooted ContactFirePS instead.
         ID3D11PixelShader* fireShader = (aux.legacyMap1.w > 0.5f) ? legacyFirePS_.Get() : firePS_.Get();
         if (contactFireOn) fireShader = contactFirePS_.Get();
         ctx_->PSSetShader(fireShader, nullptr, 0);
@@ -2401,7 +2501,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
 
     // ---- pass 5: composite scene + fire + bloom, export exposure/tonemap -> LDR ----
     {
-        // [stage4-perf] live: tonemap straight into the swap-chain back buffer (no readback);
+        // [perf] live: tonemap straight into the swap-chain back buffer (no readback);
         // offscreen: unchanged render target rt_ whose pixels feed F12 / --capture.
         ID3D11RenderTargetView* rtvp = (live && backbufferRtv_) ? backbufferRtv_.Get() : rtv_.Get();
         ctx_->OMSetRenderTargets(1, &rtvp, nullptr);
@@ -2420,7 +2520,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     profMark(5);
 
     if (live) {
-        // ---- [stage4-perf] live presentation: cached HUD overlay + swap-chain Present --------
+        // ---- [perf] live presentation: cached HUD overlay + swap-chain Present --------
         const size_t hudBytes = (size_t)width_ * (size_t)height_ * 4u;
         if (hudOverlayPixels && hudOverlayTex_ && hudOverlayPixels->size() == hudBytes)
             ctx_->UpdateSubresource(hudOverlayTex_.Get(), 0, nullptr, hudOverlayPixels->data(), (UINT)width_ * 4u, 0);

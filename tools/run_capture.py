@@ -1,9 +1,9 @@
-"""Deterministic capture runner for the stage6-fire experiment (wraps the GUI exe).
+"""Deterministic capture runner for the fire experiment (wraps the GUI exe).
 
 Usage:
     python run_capture.py --exe PATH --png PATH --log PATH -- <extra Firelight args...>
 Runs one capture, waits for exit, prints exit code / elapsed / png sha256.
-Only writes to the paths passed in (reports/stage6-fire/**).
+Only writes to the paths passed in (reports/fire/**).
 """
 from __future__ import annotations
 

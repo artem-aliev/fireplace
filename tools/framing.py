@@ -1,5 +1,5 @@
 import sys, math
-sys.path.insert(0, r"experiments/stage4-final/tools")
+sys.path.insert(0, r"experiments/final/tools")
 from proj import Cam
 
 CANDS = [

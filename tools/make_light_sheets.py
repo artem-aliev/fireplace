@@ -1,12 +1,12 @@
-"""Report figures for stage6-light (Pillow + numpy; report artifacts only, never game frames).
+"""Report figures for lighting (Pillow + numpy; report artifacts only, never game frames).
 
-Creates in reports/stage6-light/artifacts:
-  compare-bt5-1600x900.png   baseline (Stage V) | stage6-light side by side, labelled
+Creates in reports/lighting/artifacts:
+  compare-bt5-1600x900.png   baseline (earlier) | lighting side by side, labelled
   after-crops-2x.png         firebox wall + log close-ups of the final frame
   diff-bt5-heatmap.png       signed luminance difference (after - before) 1600x900
   flicker-curve.png          ROI mean Y' over the 8 deterministic burn-time frames
 
-Usage: py -3.10 experiments/stage6-light/tools/make_light_sheets.py --art reports/stage6-light/artifacts
+Usage: py -3.10 experiments/lighting/tools/make_light_sheets.py --art reports/lighting/artifacts
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ def side_by_side(art: Path) -> None:
     sheet.paste(bc, (12, 66))
     sheet.paste(ac, (nw + 24, 66))
     d = ImageDraw.Draw(sheet)
-    label(d, (16, 18), "Stage V baseline - burning bt 5.0 s - 1600x900 (crop x140..1460 y150..860)", 23, (208, 198, 186))
-    label(d, (nw + 28, 18), "stage6-light - contact-rooted bounces + GGX/sheen - same frame", 23, (255, 214, 160))
+    label(d, (16, 18), "earlier baseline - burning bt 5.0 s - 1600x900 (crop x140..1460 y150..860)", 23, (208, 198, 186))
+    label(d, (nw + 28, 18), "lighting - contact-rooted bounces + GGX/sheen - same frame", 23, (255, 214, 160))
     sheet.save(art / "compare-bt5-1600x900.png")
 
 
@@ -61,7 +61,7 @@ def crops(art: Path) -> None:
     # (box, zoom) pairs: wall upper, logs
     specs = [((420, 250, 1210, 600), 1.55), ((480, 560, 1120, 790), 2.0)]
     tiles = []
-    for img, name in ((b, "Stage V baseline"), (a, "stage6-light")):
+    for img, name in ((b, "earlier baseline"), (a, "lighting")):
         for box, zoom in specs:
             c = img.crop(box)
             c = c.resize((int(c.width * zoom), int(c.height * zoom)), Image.LANCZOS)
@@ -159,7 +159,7 @@ def flicker_curve(art: Path) -> None:
             for (px, py) in pts:
                 d.ellipse([px - 3, py - 3, px + 3, py + 3], fill=col)
         label(d, (30 + (ci % 2) * 690, y0 + ph + 62 + (ci // 2) * 30),
-              f"{n}:  std {data[n]['before']['std']:.2f} -> {data[n]['after']['std']:.2f}   (dim = Stage V, bright = stage6-light)",
+              f"{n}:  std {data[n]['before']['std']:.2f} -> {data[n]['after']['std']:.2f}   (dim = earlier, bright = lighting)",
               18, colors[ci])
     label(d, (30, y0 + ph + 34), "ROI mean Y' over the 8 deterministic burn-time frames (temporal std in grey/green = wall/vault/hearth response):", 17, (170, 164, 156))
     img.save(art / "flicker-curve.png")
@@ -167,7 +167,7 @@ def flicker_curve(art: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--art", default="reports/stage6-light/artifacts")
+    ap.add_argument("--art", default="reports/lighting/artifacts")
     a = ap.parse_args()
     art = Path(a.art)
     side_by_side(art)

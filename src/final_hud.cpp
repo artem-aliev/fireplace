@@ -1,7 +1,10 @@
 #include "final_hud.h"
+#include "i18n.h"
 
 #include <cmath>
 #include <cwchar>
+
+namespace i18n = firelight::i18n;
 
 namespace finalgame {
 namespace {
@@ -67,7 +70,7 @@ inline void SetupGraphics(Graphics& g) {
     g.SetCompositingQuality(CompositingQualityHighQuality);
 }
 
-// [stage7-core] mm:ss of a combustion-clock value (floored, like a stove timer).
+// [burn] mm:ss of a combustion-clock value (floored, like a stove timer).
 void Mmss(wchar_t* out, size_t n, double seconds) {
     if (seconds < 0.0 || !std::isfinite(seconds)) seconds = 0.0;
     const long t = (long)std::floor(seconds + 1.0e-6);
@@ -85,7 +88,7 @@ Hud::Hud() {
 
 Hud::~Hud() = default;
 
-// [stage4-perf] The HUD is split into two independently cacheable layers:
+// [perf] The HUD is split into two independently cacheable layers:
 //   DrawHeldOverlay : input-driven held-log overlay (axis, ticks, drop line, tag)
 //   DrawBase        : wordmark + status line + rack caption + bottom hint strip
 // Draw() keeps the original order (held overlay first, base afterwards), so the
@@ -97,7 +100,47 @@ void Hud::Draw(Graphics& g, const GameSession& session, const FinalRenderer& ren
 
 void Hud::DrawHeldOverlay(Graphics& g, const GameSession& session, const FinalRenderer& renderer) const {
     if (!ok_) return;
-    if (!session.IsHolding()) return;
+    if (!session.IsHolding()) {
+        // [gameplay] Point-select hover hint: a soft warm seam along the
+        // live Jolt pose of the spare hull under the pointer + a small tag.
+        // Drawn only for a currently pickable spare (never for burning wood,
+        // ash, hearth logs or a held log); this is the same overlay layer that
+        // carries the held-log marker, so F12 / --capture (no pointer) are
+        // byte-identical when nothing is hovered.
+        const std::uint32_t hoverId = session.HoverId();
+        if (hoverId == 0) return;
+        SetupGraphics(g);
+        const firelight::world::LogPose hp = session.World().logPose(hoverId);
+        const firelight::world::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
+        const float hs = std::max(0.02f, (float)hp.halfLength * hp.axialScale * 0.90f);
+        const float ax = hp.position.x - axis.x * hs, ay = hp.position.y - axis.y * hs, az = hp.position.z - axis.z * hs;
+        const float bx = hp.position.x + axis.x * hs, by = hp.position.y + axis.y * hs, bz = hp.position.z + axis.z * hs;
+        float pax = 0, pay = 0, pbx = 0, pby = 0;
+        if (renderer.projectWorldToLogical(ax, ay, az, pax, pay) &&
+            renderer.projectWorldToLogical(bx, by, bz, pbx, pby)) {
+            Pen halo(Color(74, 255, 206, 124), 11.0f);
+            halo.SetStartCap(LineCapRound); halo.SetEndCap(LineCapRound);
+            g.DrawLine(&halo, pax, pay, pbx, pby);
+            Pen core(Color(196, 255, 236, 182), 2.2f);
+            core.SetStartCap(LineCapRound); core.SetEndCap(LineCapRound);
+            g.DrawLine(&core, pax, pay, pbx, pby);
+            const float tipX = (pay > pby) ? pax : pbx;
+            const float tipY = (pay > pby) ? pay : pby;
+            SolidBrush dot(Color(236, 255, 232, 176));
+            g.FillEllipse(&dot, tipX - 3.0f, tipY - 3.0f, 6.0f, 6.0f);
+            wchar_t tag[128] = {};
+            swprintf_s(tag, i18n::T(i18n::StrId::HudHoverTag), hoverId);
+            const float tw = TextWidth(g, tag, fTag_);
+            const float pw = tw + 30.0f, ph = 30.0f;
+            float px = tipX - pw * 0.5f;
+            float py = tipY + 16.0f;
+            px = std::max(48.0f, std::min(px, kCanvasW - 48.0f - pw));
+            py = std::max(74.0f, std::min(py, 812.0f));
+            Panel(g, RectF{ px, py, pw, ph }, 15.0f, Color(205, 20, 16, 14), Color(220, 246, 190, 110), 1.5f);
+            Text(g, tag, fTag_, px + pw * 0.5f, py + 5.8f, Color(255, 250, 229, 182), 1);
+        }
+        return;
+    }
     SetupGraphics(g);
 
     // =========================================================================
@@ -105,8 +148,8 @@ void Hud::DrawHeldOverlay(Graphics& g, const GameSession& session, const FinalRe
     //    Every coordinate comes from the live Jolt pose (incl. pickup jitter).
     // =========================================================================
     {
-        const firelight::stage4::LogPose hp = session.World().logPose(session.HoldId());
-        const firelight::stage4::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
+        const firelight::world::LogPose hp = session.World().logPose(session.HoldId());
+        const firelight::world::Vec3 axis = GameSession::QRotate(hp.orientation, { 0.0f, 1.0f, 0.0f });
         const float ex = 0.5f * (float)hp.halfLength + 0.02f;
         const float ax = hp.position.x - axis.x * ex, ay = hp.position.y - axis.y * ex, az = hp.position.z - axis.z * ex;
         const float bx = hp.position.x + axis.x * ex, by = hp.position.y + axis.y * ex, bz = hp.position.z + axis.z * ex;
@@ -141,7 +184,7 @@ void Hud::DrawHeldOverlay(Graphics& g, const GameSession& session, const FinalRe
             const float pitchDeg = std::asin(std::clamp(axis.y, -1.0f, 1.0f)) * (180.0f / 3.14159265358979323846f);
             const float jitDeg = session.World().heldJitterYaw(session.HoldId()) * (180.0f / 3.14159265358979323846f);
             wchar_t tag[192] = {};
-            swprintf_s(tag, L"ПОЛЕНО #%u  ·  Y %+d°  ·  P %+d°  ·  JITTER %+d°", session.HoldId(),
+            swprintf_s(tag, i18n::T(i18n::StrId::HudHeldTag), session.HoldId(),
                        (int)std::lround(yawDeg), (int)std::lround(pitchDeg), (int)std::lround(jitDeg));
             const float tw = TextWidth(g, tag, fTag_);
             const float pw = tw + 30.0f, ph = 30.0f;
@@ -158,8 +201,10 @@ void Hud::DrawHeldOverlay(Graphics& g, const GameSession& session, const FinalRe
 void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer& renderer) const {
     if (!ok_) return;
     const Phase phase = session.GetPhase();
-    const int placed = session.PlacedCount();
-    const int settled = session.PlacedSettledCount();
+    // [gameplay] status text speaks about FRESH fuel in the firebox (the
+    // logs a (re)ignition would enroll); terminal ash is never counted here.
+    const int placed = session.FreshPlacedCount();
+    const int settled = session.FreshPlacedSettledCount();
     const bool holding = session.IsHolding();
     SetupGraphics(g);
 
@@ -168,15 +213,15 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
     // =========================================================================
     Text(g, L"FIRELIGHT", fWordmark_, 41.0f, 27.0f, Color(150, 0, 0, 0));
     Text(g, L"FIRELIGHT", fWordmark_, 40.0f, 25.5f, Color(230, 246, 232, 206));
-    Text(g, L"STAGE IX  ·  REKINDLE", fCaption_, 137.0f, 29.0f, Color(190, 236, 204, 170));
+    Text(g, L"v0.2  ·  REALISTIC FIREPLACE", fCaption_, 137.0f, 29.0f, Color(190, 236, 204, 170));
 
-    // [stage7-portable] Software-rendering notice.  Drawn ONLY when the active D3D11
+    // [portable] Software-rendering notice.  Drawn ONLY when the active D3D11
     // device is WARP, so hardware-GPU captures stay byte-identical to the accepted
     // references.  Auto fallback and forced WARP say different, truthful things.
     if (renderer.softwareRenderer) {
         const wchar_t* msg = renderer.softwareForced
-            ? L"WARP software rendering active (forced) — hardware GPU bypassed; no GPU used"
-            : L"No GPU detected — WARP software rendering active";
+            ? i18n::T(i18n::StrId::HudWarpForced)
+            : i18n::T(i18n::StrId::HudWarpAuto);
         const float bw = TextWidth(g, msg, fCaption_) + 30.0f;
         Panel(g, RectF{ 34.0f, 57.0f, bw, 26.0f }, 8.0f, Color(182, 22, 13, 8), Color(170, 236, 180, 100), 1.0f);
         // Deliberately below 254 on every channel so the software-rendering notice
@@ -196,26 +241,26 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
         switch (phase) {
         case Phase::Gathering:
             if (holding) {
-                swprintf_s(text, L"МЫШЬ — ПЕРЕНОС  ·  ←/→ — ПОВОРОТ  ·  ↑/↓ — НАКЛОН  ·  ЛКМ/Space — БРОСОК  ·  ПКМ — ОПУСТИТЬ");
+                swprintf_s(text, i18n::T(i18n::StrId::HudControlsGathering));
             } else if (placed > 0 && settled < kPlacedNeeded) {
-                swprintf_s(text, L"ПОЛЕНА В ТОПКЕ УКЛАДЫВАЮТСЯ…  ·  ЖДИТЕ ЗАТИХАНИЯ  ·  ЛКМ ПО ПОЛЕННИЦЕ — ЕЩЁ ПОЛЕНО");
+                swprintf_s(text, i18n::T(i18n::StrId::HudGatheringSettling));
             } else {
-                swprintf_s(text, L"ЛКМ ПО ПОЛЕННИЦЕ СПРАВА — ВЗЯТЬ ВЕРХНЕЕ ПОЛЕНО");
+                swprintf_s(text, i18n::T(i18n::StrId::HudGatheringHint));
             }
             style = 0;
             break;
         case Phase::ReadyToIgnite:
             if (holding) {
-                swprintf_s(text, L"МЫШЬ — ПЕРЕНОС  ·  ←/→ — ПОВОРОТ  ·  ↑/↓ — НАКЛОН  ·  ЛКМ / SPACE — БРОСОК  ·  ПКМ — ОПУСТИТЬ");
+                swprintf_s(text, i18n::T(i18n::StrId::HudControlsReady));
             } else if (settled >= kPlacedNeeded) {
-                swprintf_s(text, L"В ТОПКЕ %d ПОЛЕНА  ·  SPACE / ENTER / ЛКМ — ЗАЖЕЧЬ  ·  ЛКМ ПО ПОЛЕННИЦЕ — ВЗЯТЬ ЕЩЁ", placed);
+                swprintf_s(text, i18n::T(i18n::StrId::HudReadyIgnite), placed);
             } else {
-                swprintf_s(text, L"ЖДИТЕ ЗАТИХАНИЯ ПОЛЕНЬЕВ В ТОПКЕ…");
+                swprintf_s(text, i18n::T(i18n::StrId::HudReadySettling));
             }
             style = 1;
             break;
         case Phase::Burning:
-            // [stage7-core] Continuous combustion clock (elapsed / projected total).
+            // [burn] Continuous combustion clock (elapsed / projected total).
             // The clock never resets on refuel; adding a log extends the total.
             {
                 wchar_t el[16] = {}, tot[16] = {};
@@ -223,9 +268,9 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
                 Mmss(el, 16, session.BurnTime());
                 Mmss(tot, 16, end);
                 if (holding) {
-                    swprintf_s(text, L"ГОРИТ  ·  %ls / %ls  ·  БРОСОК В ТОПКУ ПРОДЛИТ ОГОНЬ", el, tot);
+                    swprintf_s(text, i18n::T(i18n::StrId::HudBurningFeed), el, tot);
                 } else {
-                    swprintf_s(text, L"ГОРИТ  ·  %ls / %ls  ·  жар %d %%  ·  в огне: %d  ·  спеклось: %d", el, tot,
+                    swprintf_s(text, i18n::T(i18n::StrId::HudBurningStats), el, tot,
                                (int)std::lround(session.MeanHeat() * 100.0f), session.BurningCount(), session.ConsumedCount());
                 }
                 style = 2; showBar = true;
@@ -233,15 +278,15 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
             }
             break;
         case Phase::BurnedOut:
-            // [stage7-core] The ember bed keeps cooling.  While it is still warm a
+            // [burn] The ember bed keeps cooling.  While it is still warm a
             // fresh log thrown onto it rekindles the fire; R always starts over.
             {
                 wchar_t el[16] = {};
                 const bool warm = session.EmbersWarm();
                 Mmss(el, 16, session.BurnTime());
-                if (holding && warm) swprintf_s(text, L"БРОСЬТЕ ПОЛЕНО В ТОПКУ — ОГОНЬ ВЕРНЁТСЯ  ·  %ls", el);
-                else if (warm) swprintf_s(text, L"ПРОГОРЕЛО  ·  %ls  ·  УГЛИ ЖАРКИЕ — БРОСЬТЕ ПОЛЕНО В ТОПКУ", el);
-                else swprintf_s(text, L"ПРОГОРЕЛО  ·  %ls  ·  УГЛИ ОСТЫЛИ  ·  R — НОВАЯ РАСТОПКА", el);
+                if (holding && warm) swprintf_s(text, i18n::T(i18n::StrId::HudBurnedWarmHeld), el);
+                else if (warm) swprintf_s(text, i18n::T(i18n::StrId::HudBurnedWarm), el);
+                else swprintf_s(text, i18n::T(i18n::StrId::HudBurnedCold), el, placed);
                 style = 3;
             }
             break;
@@ -269,14 +314,14 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
     // 4. Rack caption above the 3D woodpile (the rack itself is D3D geometry).
     // =========================================================================
     {
-        // [stage8-burnfix] Truthful counts now that shrinking colliders let the
+        // [burn geometry] Truthful counts now that shrinking colliders let the
         // pile move: logs still resting on the rack, and logs that are really
         // in the firebox (placed pre-ignition, burning members + ash once lit).
         const int inRack = session.RackRemainingCount();
         const int inHearth = session.FireboxLogCount();
         wchar_t cap[128] = {}, cnt[128] = {};
-        swprintf_s(cap, L"ПОЛЕННИЦА  ·  3D");
-        swprintf_s(cnt, L"в топке %d   ·   в поленнице %d / 12   ·   спят %d / 15", inHearth, inRack, session.AsleepCount());
+        swprintf_s(cap, i18n::T(i18n::StrId::HudRackCaption));
+        swprintf_s(cnt, i18n::T(i18n::StrId::HudRackCounts), inHearth, inRack, session.AsleepCount());
         const float cw = std::max(TextWidth(g, cap, fCaption_), TextWidth(g, cnt, fCaption_)) + 32.0f;
         const float cx = 1558.0f - cw, cy = 20.0f;
         Panel(g, RectF{ cx, cy, cw, 46.0f }, 10.0f, Color(120, 10, 9, 10), Color(52, 236, 204, 160), 1.0f);
@@ -288,9 +333,9 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
     // 5. Bottom hint strip — frameless, auto-sized around its text.
     // =========================================================================
     {
-        // [stage4-polish] round61: the bottom strip was a very long sentence; one
+        // [polish] round61: the bottom strip was a very long sentence; one
         // compact line keeps every control but leaves the picture more air.
-        const wchar_t* hint = L"ЛКМ по поленнице — взять полено в любой момент  ·  мышь — перенос  ·  ←/→ ↑/↓ — поворот и наклон  ·  ЛКМ/Space — бросок в топку  ·  ПКМ — опустить  ·  R — сброс  ·  F12 — снимок";
+        const wchar_t* hint = i18n::T(i18n::StrId::HudBottomHint);
         const float tw = TextWidth(g, hint, fHint_);
         const float bw = tw + 64.0f, bh = kHintH;
         const float bx = 800.0f - bw * 0.5f;

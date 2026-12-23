@@ -12,9 +12,9 @@ and remain under their own licenses.
 - Files in this repository: `vendor/JoltPhysics-5.3.0/` (upstream source and
   documentation), `lib/Jolt.lib` (static x64 build), and
   `lib/JoltPhysics-5.3.0.LICENSE.txt`.
-- Use in Firelight: CPU rigid-body physics and convex-hull collision only.
-  CUDA is not used. The library is statically linked into `Firelight.exe`
-  (`/MT` build).
+  - Use in Firelight: CPU rigid-body physics and convex-hull collision only.
+    The library is statically linked into `Firelight.exe` (`/MT` build); no
+    GPU-compute runtime is used.
 
 Upstream MIT license text (`vendor/JoltPhysics-5.3.0/LICENSE`):
 

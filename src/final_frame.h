@@ -1,15 +1,15 @@
 #pragma once
 
-// Firelight Stage IV-final — GPU frame layout shared by the game host and the
+// Firelight 3D renderer — GPU frame layout shared by the game host and the
 // D3D11 renderer.
 //
-// STAGE IV CONTRACT (replaces the planar Stage III body layout):
+// 3D CONTRACT (replaces the planar legacy body layout):
 //   every log is a JoltPhysics rigid body.  Its transform is a FULL 3D pose
 //   { position (m), orientation quaternion (x,y,z,w, body->world) } read from
-//   the live stage4::World.  There is no planar (x,y,roll) representation and
+//   the live world::World.  There is no planar (x,y,roll) representation and
 //   no "presentation only" aim transform: what the solver stores is what is
 //   drawn.  The held log is one of the 15 bodies (removed from Jolt's solver,
-//   pose driven by stage4::World::updateHeld) and is rendered with pose.w = 1.
+//   pose driven by world::World::updateHeld) and is rendered with pose.w = 1.
 //
 // Per body (slot i, 0..14):
 //   bodyPose[i]    = world position of the local shape origin (mid-length), w = held flag
@@ -32,14 +32,14 @@
 inline constexpr int kFinalMaxBodies = 16;
 inline constexpr int kFinalContactsPerBody = 3;
 inline constexpr int kFinalMaxFlames = 56;
-// [stage9-facade] 7 Jolt colliders are drawn as chamfered plank groups plus
+// [facade] 7 Jolt colliders are drawn as chamfered plank groups plus
 // render-only joinery (corner posts, cap rails, cleats, pegs, legs).  The
 // colliders/physics are unchanged; this is only the render list capacity.
 inline constexpr int kFinalMaxRackBoxes = 96;
-// [stage4-contactfire] flame root sites (real Jolt contact patches): max number
+// [contact fire] flame root sites (real Jolt contact patches): max number
 // of tongues the ContactFirePS raymarch receives per frame.
 inline constexpr int kFinalMaxFireRoots = 36;
-// [stage6-light] contact-rooted fire bounce lights (BounceCB, b3): 12 flame-seam
+// [lighting] contact-rooted fire bounce lights (BounceCB, b3): 12 flame-seam
 // point clusters + 4 short-line lights on burning log top surfaces.
 inline constexpr int kFinalMaxBounceLights = 16;
 
@@ -47,8 +47,8 @@ inline constexpr int kFinalMaxBounceLights = 16;
 // FinalRenderer::updateCamera).  The screen-right (camera-horizontal) axis is
 // (cos az, 0, -sin az); ArrowUp/Down pitch the held log about it.  One shared
 // formula keeps the native selftest and the D3D app bit-identical.
-inline constexpr float kStage4CameraAzimuthDeg = 2.0f;   // stage4-polish: was 4.0 (new narrower framing)
-inline void Stage4CameraRightAxis(float azDeg, float& x, float& y, float& z) {
+inline constexpr float kCameraAzimuthDeg = 2.0f;   // polish: was 4.0 (new narrower framing)
+inline void CameraRightAxis(float azDeg, float& x, float& y, float& z) {
     const float azr = (float)(azDeg * (3.141592654f / 180.0f));
     x = std::cos(azr); y = 0.0f; z = -std::sin(azr);
 }
@@ -66,9 +66,9 @@ struct alignas(16) FinalFrameCB {
     DirectX::XMFLOAT4 bodyContact[kFinalMaxBodies * kFinalContactsPerBody]; // raw mesh-local xyz + weight
     DirectX::XMFLOAT4 bodyQuat[kFinalMaxBodies];     // quaternion xyzw, body -> world
     DirectX::XMFLOAT4 bodyXform[kFinalMaxBodies];    // tipRadius/buttRadius, hearth flag, 0, 0
-    // [stage7-gameplay] GPU delivery of the stage7-core per-log combustion state
+    // [gameplay] GPU delivery of the burn per-log combustion state
     // (same payload as GameRenderState::bodyFuel / bodyFuelInfo below).  The
-    // stage7-visual morphology needs these on the GPU: ember glow has to follow
+    // visual morphology needs these on the GPU: ember glow has to follow
     // residual ember heat (and vanish when the bed cools) and the flame/ember
     // light pass must know an active member from terminal ash without guessing
     // from burn progress.  Inserted BEFORE the flame arrays so the layout stays
@@ -80,7 +80,7 @@ struct alignas(16) FinalFrameCB {
     //               8 in hearth fuel zone, 16 held.
     DirectX::XMFLOAT4 flamePos[kFinalMaxFlames];     // xyz base (world metres), w half width
     DirectX::XMFLOAT4 flameData[kFinalMaxFlames];    // x height, y seed, z intensity, w age 0..1
-    // [stage9-char] Per-contact heat, appended AFTER the legacy stage8 layout so
+    // [char] Per-contact heat, appended AFTER the legacy stage8 layout so
     // every existing offset (and therefore the accepted fire / environment look)
     // stays bit-identical.  The renderer's HLSL cbuffer declares 64 flame slots
     // while this struct carries 56; 16 padding float4 keep gBodyContactHeat at
@@ -96,7 +96,7 @@ static_assert(sizeof(FinalFrameCB) % 16 == 0, "FinalFrameCB must stay 16-byte al
 static_assert(sizeof(FinalFrameCB) <= 8192, "FinalFrameCB must stay inside the 8192-byte GPU constant-buffer budget");
 
 // One rack board, drawn as a textured box at exactly the Jolt static collider it
-// represents (StaticBox from stage4::World).  0 = shelf / upright, 1 = front lip.
+// represents (StaticBox from world::World).  0 = shelf / upright, 1 = front lip.
 struct RackBoxDraw {
     float x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
     int kind = 0;
@@ -109,12 +109,12 @@ struct GameRenderState {
     DirectX::XMFLOAT4 bodyDims[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyThermal[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyContact[kFinalMaxBodies * kFinalContactsPerBody]{};
-    // [stage9-char] Per-contact heat for the char-spread shader (see FinalFrameCB).
+    // [char] Per-contact heat for the char-spread shader (see FinalFrameCB).
     DirectX::XMFLOAT4 bodyContactHeat[kFinalMaxBodies * kFinalContactsPerBody]{};
     DirectX::XMFLOAT4 bodyQuat[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyXform[kFinalMaxBodies]{};
-    // [stage7-core] Per-body combustion telemetry for render/visual integration.
-    // [stage7-gameplay] Also uploaded to the GPU (FinalFrameCB::bodyFuel /
+    // [burn] Per-body combustion telemetry for render/visual integration.
+    // [gameplay] Also uploaded to the GPU (FinalFrameCB::bodyFuel /
     // bodyFuelInfo -> gBodyFuel / gBodyFuelInfo in firelight_render.hlsl).
     // One entry per body slot i, same order as bodyPose/bodyDims.  All times are
     // combustion-clock seconds.
@@ -138,33 +138,33 @@ struct GameRenderState {
     int burningCount = 0;               // active burning members
     int consumedCount = 0;              // consumed (ash) logs
     int emberCount = 0;                 // consumed logs still warm
-    // Stage IV right-hand firewood rack: real 3D boards matching the Jolt
+    // 3D right-hand firewood rack: real 3D boards matching the Jolt
     // static colliders 1010..1014 (rack_shelf, two side boards, back board, lip).
     int rackBoxCount = 0;
     RackBoxDraw rackBoxes[kFinalMaxRackBoxes]{};
     int flameCount = 0;
     DirectX::XMFLOAT4 flamePos[kFinalMaxFlames]{};
     DirectX::XMFLOAT4 flameData[kFinalMaxFlames]{};
-    // [stage4-contactfire] Contact-rooted flame tongues.  Every entry is a real
+    // [contact fire] Contact-rooted flame tongues.  Every entry is a real
     // burning Jolt contact (wood-wood with both logs burning, or wood-hot floor)
     // in world metres; the renderer's ContactFirePS raymarches these directly
     // (no free-floating legacy volume, no centroid anchor).
     //   rootPos   = (x, y, z contact point, half-width W in metres)
 //   rootData  = (tongue height H in metres, phase, intensity 0..1, kind 0 wood-wood / 1 wood-floor)
-//               [stage6-perf] FinalRenderer packs 1/max(H,0.01) into .w of the GPU cbuffer copy only.
+//               [perf] FinalRenderer packs 1/max(H,0.01) into .w of the GPU cbuffer copy only.
     //   rootShape = (leanX, leanZ, speed, sway amplitude)  deterministic per-root style
     int rootCount = 0;
     DirectX::XMFLOAT4 rootPos[kFinalMaxFireRoots]{};
     DirectX::XMFLOAT4 rootData[kFinalMaxFireRoots]{};
     DirectX::XMFLOAT4 rootShape[kFinalMaxFireRoots]{};
-    // Anchor of the legacy fire volume (Stage III metres, world): the centroid
+    // Anchor of the legacy fire volume (legacy metres, world): the centroid
     // of the hearth logs captured at ignition.  The renderer translates the
     // legacy fire by (fireRef - live hearth-log centroid).
     bool fireRefValid = false;
     DirectX::XMFLOAT3 fireRef{ 0.0f, 0.0f, 0.0f };
     float time = 0.0f;       // physics/thermal time, also drives shader noise
     float seed = 7.0f;       // log_burn.hlsl seed
-    // [stage4-polish] camera framing requested by the session: 0 = wide/default
+    // [polish] camera framing requested by the session: 0 = wide/default
     // (rack fully visible: gathering / held / flight), 1 = fire hero close-up
     // (burning / burned out: hearth fills the frame, rack cropped at the right).
     int viewMode = 0;
