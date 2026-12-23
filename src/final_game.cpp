@@ -1439,7 +1439,7 @@ void UsageToLog() {
     LogA("    --uncapped              live only: uncapped presentation (tearing allowed) instead of 60 Hz vsync");
     LogA("    --log <file>            write diagnostics to a text file");
     LogA("    --software-render       force the D3D11 WARP software rasterizer (same as FIRELIGHT_FORCE_WARP=1)");
-    LogA("    --diagnose              verify embedded assets + probe CUDA, report to --log/stdout, exit (no D3D init)");
+    LogA("    --diagnose              verify embedded assets + print backend policy, report to --log/stdout, exit (no D3D init)");
     LogA("    --jitter-audit <csv>    [stage8-jitterfix] deterministic 600 s scripted-burn sleep/motion audit (no D3D, no window): one CSV row per fixed 1/60 s step + 'jitter-audit summary:' in --log");
     LogA("    env FIRELIGHT_BURN_SCALE=F  test/capture acceleration of the combustion clock (default 1.0; physics dt unchanged)");
     LogA("  Controls (live):");
@@ -1467,9 +1467,8 @@ void UsageToLog() {
     LogA("    FIRELIGHT_ASSET_DIR=<dir>  explicit unpacked/modded asset root (layout: src\\*.hlsl, assets\\splitwood\\models, assets\\log_model).");
     LogA("    FIRELIGHT_CACHE_ROOT=<dir>  override the cache root for QA (cache goes to <dir>\\Firelight\\cache\\<pack-hash>).");
     LogA("    Rendering: hardware D3D11 GPU is tried first; on failure the app automatically falls back to WARP software rendering.");
-    LogA("    Physics: JoltPhysics 5.3.0 static CPU solver ONLY. There is no CUDA physics backend in this build.");
-    LogA("    nvcuda.dll is probed only to REPORT CUDA availability; CUDA is never used for physics or rendering.");
-    LogA("    FIRELIGHT_FORCE_NO_CUDA=1   QA: skip the CUDA probe and report 'CUDA unavailable -> continuing on CPU' (physics is CPU either way).");
+    LogA("    Physics: JoltPhysics 5.3.0 static CPU solver, always active. Physics never runs on the GPU.");
+    LogA("    WARP software rendering is slow and is intended for compatibility and testing, not smooth play.");
 }
 
 } // namespace
@@ -1493,11 +1492,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (opt.help) { UsageToLog(); return 0; }
     if (opt.capturePath.empty() && opt.width == 0 && opt.height == 0) { opt.width = 1440; opt.height = 810; }
 
-    // ---- [stage7-portable] embedded runtime assets + truthful backend diagnostics ----
+    // ---- [stage7-portable] embedded runtime assets + static backend diagnostics ----
     // Runs BEFORE any D3D/WIC initialization: the renderer only ever receives paths
     // inside the verified cache directory (or the explicit FIRELIGHT_ASSET_DIR tree).
     const firelight::embedded::AssetPrepareResult assets = firelight::embedded::PrepareEmbeddedAssets();
-    const firelight::diag::BackendDiag backend = firelight::diag::ProbeBackend();
+    const firelight::diag::BackendDiag backend = firelight::diag::DescribeBackend();
     const std::string backendText = firelight::diag::BackendReport(backend);
     std::string assetText;
     {
@@ -1526,7 +1525,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 7;
     }
     if (opt.diagnose) {
-        const std::string diag = "diagnose: PASS assets=" + std::to_string(assets.fileCount) + " files " + std::to_string(assets.totalBytes) + " bytes mode=" + Narrow(assets.mode) + " cacheState=" + Narrow(assets.cacheState) + " physics-backend=JoltPhysics-CPU cuda=" + backend.cudaProbe + " cuda_used=0 continue_on_cpu=1 render-policy=hardware-first-then-D3D11-WARP warp_forced=" + (opt.forceWarp ? "1" : "0");
+        const std::string diag = "diagnose: PASS assets=" + std::to_string(assets.fileCount) + " files " + std::to_string(assets.totalBytes) + " bytes mode=" + Narrow(assets.mode) + " cacheState=" + Narrow(assets.cacheState) + " physics-backend=" + backend.physicsBackend + " render-policy=" + backend.renderPolicy + " warp_forced=" + (opt.forceWarp ? "1" : "0");
         LogA(diag);
         EchoDiagnostics(diag + "\n");
         return 0;

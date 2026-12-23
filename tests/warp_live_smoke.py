@@ -1,4 +1,4 @@
-﻿"""stage7-final forced-WARP interactive smoke test (800x450, posted Win32 messages, --slow-software).
+"""stage7-final forced-WARP interactive smoke test (800x450, posted Win32 messages, --slow-software).
 
 This is the stage7-portable 17-check Windows live E2E suite, re-hosted on the final
 Stage VII single-exe through tests/live_e2e.py's ``Live`` driver (same posted inputs).
@@ -55,7 +55,6 @@ def main() -> int:
             raise SystemExit(f"bad --env {item!r}")
         extra[k] = v
     extra.setdefault("FIRELIGHT_FORCE_WARP", "1")
-    extra.setdefault("FIRELIGHT_FORCE_NO_CUDA", "1")
     live = Live(outdir, logdir, args.width, args.height, args.seed, exe=args.exe, uncapped=False, burn_scale=args.burn_scale,
                 cwd=args.cwd, strip_env=False, extra_env=extra, slow_software=True)
     checks: list[dict] = []

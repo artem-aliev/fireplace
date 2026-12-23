@@ -47,7 +47,6 @@ jobs:
           shutil.copy2(root / "bin" / "Firelight.exe", iso / "Firelight.exe")
           env = os.environ.copy()
           env["FIRELIGHT_CACHE_ROOT"] = str(cache)
-          env["FIRELIGHT_FORCE_NO_CUDA"] = "1"
           exe = str(iso / "Firelight.exe")
           log = root / "qa-output" / "ci-diagnose.log"
           r = subprocess.run([exe, "--diagnose", "--log", str(log)], cwd=str(cwd), env=env, timeout=120)

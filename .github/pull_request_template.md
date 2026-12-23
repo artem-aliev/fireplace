@@ -44,7 +44,7 @@
 - [ ] Change is small and scoped; no unrelated refactors, generated binaries, QA dumps, secrets, or private paths.
 - [ ] Physics and rendered geometry/contacts remain in sync; no hidden visual-only offset. Bounds/contact tests updated where geometry changed.
 - [ ] Tests weren't weakened just to pass; any threshold change is explained with measurements.
-- [ ] Hardware/WARP/CPU claims are accurate; WARP is not presented as fast; CUDA is not implied to be used.
+- [ ] Hardware/WARP/CPU claims are accurate; WARP is not presented as playable; CUDA is not used or required.
 - [ ] GIF is from the actual proposed build, and the before/after notes are specific.
 - [ ] Both READMEs/docs/CHANGELOG updated when needed; pinned runtime hashes updated deliberately.
 - [ ] New/changed assets are redistributable; third-party notices updated.

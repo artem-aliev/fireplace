@@ -51,7 +51,7 @@ More: [a fifth refuel at 10:00](media/screenshots/07-multi-refuel-600.png) from 
 - **Fire follows physical contact** — heat input, flame roots, sparks, and hot-surface lighting are fed from real Jolt contact points and effective log dimensions rather than leftover visual placeholders.
 - **Layered real-time rendering** — HLSL fire and environment shaders, displaced/charred material detail, ash and ember fissures, sparks, warm dynamic lights, and a GDI+ HUD. Materials include CC0 scanned PBR maps from Poly Haven.
 - **Portable single executable** — all 54 runtime shaders, meshes, and textures are packed into `Firelight.exe` as one verified RCDATA archive. No DLLs or asset folder need to accompany it. The executable is self-contained; on first launch it verifies and unpacks the pack into a local cache (details below).
-- **Honest backends** — hardware D3D11 first, automatic Microsoft WARP software fallback, and Jolt CPU physics always. CUDA is only probed for reporting; it is never used.
+- **Honest backends** — hardware D3D11 first, automatic Microsoft WARP software fallback, and Jolt CPU physics always. CUDA is not used or checked for.
 
 ## Controls and game loop
 
@@ -100,22 +100,34 @@ The release provides the standalone `Firelight.exe` for Windows x64 together wit
 
 - **OS:** 64-bit Windows 10 or Windows 11.
 - **CPU:** x64 processor with AVX2. The bundled `Jolt.lib` is compiled with `JPH_USE_AVX2` (plus SSE4.1/4.2, AVX, F16C, LZCNT, TZCNT); this is not an ARM build.
-- **Graphics for playable use:** a Direct3D 11 GPU/driver supporting feature level 11.0/11.1 and Shader Model 5.0. Shaders are compiled at runtime with the Windows D3DCompiler.
+- **Graphics:** Direct3D 11 on Windows with Feature Level 11.0 and Shader Model 5.0. A hardware GPU is strongly recommended for playable real-time performance; see [GPU requirements for good performance](#gpu-requirements-for-good-performance). Microsoft WARP software rendering is a slow compatibility fallback.
+- **No CUDA requirement:** Firelight does not use CUDA. There is no CUDA runtime or driver requirement and no CUDA check; physics is always Jolt on the CPU.
 - **Disk:** about 96 MB for the executable plus about 95 MB for its verified runtime cache on first run. The source checkout with assets and vendored Jolt is larger.
 - **Input:** mouse and keyboard. A visible desktop session is needed for the interactive window and the input-driven E2E tests.
 - **No installer and no bundled external DLLs.** Windows system libraries (D3D11, DXGI, D3DCompiler, WIC, GDI+, Win32) are used directly.
 
-**Reference test host:** Windows on an NVIDIA GeForce RTX 3060 12 GB (driver 610.88). At 1440×810 the hardware live E2E ran with vsync and the executable's heartbeat reported 60.0 fps while the fire was burning. That is one measured configuration, not a cross-hardware performance guarantee. Other GPUs, drivers, and resolutions were not benchmarked for v0.1.
+**Reference test host:** Windows on an NVIDIA GeForce RTX 3060 12 GB (driver 610.88), the only hardware configuration validated for v0.1. Measured results and recommendations follow.
+
+### GPU requirements for good performance
+
+**A hardware GPU is strongly recommended.** The renderer runs on Windows Direct3D 11 Feature Level 11.0 with Shader Model 5.0.
+
+- **Validated hardware:** NVIDIA GeForce RTX 3060 12 GB on Windows (driver 610.88). In prior measured runs at 1440×810 with vsync, cooling and burning phases ran at about 59–60 FPS. That is one measured reference configuration, not a guaranteed minimum or a cross-GPU benchmark.
+- **For 1080p play:** choose a discrete Direct3D 11 GPU of a comparable performance class to the RTX 3060 12 GB. Other GPUs and drivers were not validated for v0.1; no universal minimum-GPU or minimum-FPS claim is made.
+- **Integrated GPUs:** untested; they may be much slower than the reference discrete GPU and are not recommended for smooth play.
+- **WARP software fallback:** with no usable hardware device, Firelight starts on Microsoft WARP and renders the scene on the CPU. Prior measurements observed only about 0.2–3 FPS (including roughly 0.5 FPS while burning at 800×450 on the reference host). It is a compatibility and testing path, **not suitable for playing**.
+- **Physics cost:** Jolt Physics 5.3.0 runs on the CPU at a fixed 60 Hz and is a tiny part of frame cost compared with rendering on the reference hardware. No GPU is used for physics.
+- **CUDA is not used:** Firelight does not require or check for a CUDA runtime or driver, and it has no GPU physics backend. An NVIDIA GPU is not required; any suitable Direct3D 11 GPU is the target.
 
 ### Rendering, physics, and hardware
 
 **Hardware D3D11 first.** By default Firelight tries a hardware D3D11 device. If no usable hardware device can be created it automatically falls back to Microsoft's **WARP** software rasterizer, which runs the same shaders on the CPU. You can force that path for testing with `--software-render` or `FIRELIGHT_FORCE_WARP=1`.
 
-- **With a supported GPU:** the interactive game is intended to run in real time. The v0.1 reference hardware run passed all 31 interactive checks at 1440×810 with the burn clock accelerated 24× for the test.
-- **Without a GPU / on WARP:** the app still starts and renders, but **it is slow**. On the reference machine WARP ran at roughly 0.5 fps while burning at 800×450; the 18-check forced-WARP smoke passed only because it uses longer timeouts and a reduced smoke scope. WARP is useful for compatibility, CI-like offscreen checks, and developing without a GPU, not for a smooth 60 fps fireplace. No 60 fps WARP claim is made. Deterministic captures work on WARP but take much longer.
+- **With a supported GPU:** the interactive game is intended to run in real time. The v0.1 reference hardware run passed all 31 interactive checks at 1440×810 with the burn clock accelerated 24× for the test; this is a functional check, not a normal-speed benchmark.
+- **Without a GPU / on WARP:** the app still starts and renders, but **it is very slow**; see the measured WARP range above. The 18-check forced-WARP smoke passed only with longer timeouts and a reduced scope. WARP is useful for compatibility, CI-like offscreen checks, and development without a GPU, not for playing a smooth fireplace. No 60 fps WARP claim is made. Deterministic captures work on WARP but take much longer.
 - **If both hardware and WARP device creation fail:** Firelight reports a D3D11 startup error and exits; Windows 10/11 with D3D11 normally provides WARP.
 
-**CUDA is not used.** Firelight probes `nvcuda.dll` only to report whether a CUDA driver is present. Its single line in the log is truthful either way: without a usable CUDA driver it reports *CUDA unavailable → continuing on CPU*; with one it reports `CUDA detected but NOT used`. Physics is **always Jolt Physics 5.3.0 on the CPU**, in every build. There is no CUDA solver, renderer, or fallback to add. `FIRELIGHT_FORCE_NO_CUDA=1` skips the probe for reproducible diagnostics.
+**CUDA is not used.** Physics is **always Jolt Physics 5.3.0 on the CPU**, in every build. There is no CUDA solver, CUDA renderer, or CUDA fallback. Firelight does not load or initialize a CUDA runtime or driver, and does not check whether CUDA is present. CUDA is not required.
 
 ## Build from source
 
@@ -158,7 +170,7 @@ Run the native selftest first. It needs no GPU, window, or asset extraction:
 .\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json
 ```
 
-It prints per-check PASS/FAIL lines and a final `RESULT pass=68 fail=0`, writes JSON, and exits 0 only if every check passes. The v0.1 suite covers deterministic throwing, aim rotations, phase transitions, ten-minute burnout, refuel and rekindle timing, plus Stage VIII geometry/physics checks: hull and rendered-envelope agreement at 25/50/75/95/100% burn, volume/mass scaling, deterministic rebuilds, mid-burn support on remaining logs, and late-burn support on the slab instead of stale full-size hulls.
+It prints per-check PASS/FAIL lines and a final `RESULT pass=70 fail=0`, writes JSON, and exits 0 only if every check passes. The v0.1 suite covers deterministic throwing, aim rotations, phase transitions, ten-minute burnout, refuel and rekindle timing, plus Stage VIII geometry/physics checks: hull and rendered-envelope agreement at 25/50/75/95/100% burn, volume/mass scaling, deterministic rebuilds, mid-burn support on remaining logs, and late-burn support on the slab instead of stale full-size hulls.
 
 Interactive tests drive the **real window and real executable** through posted Win32 messages. Run them only in a normal visible Windows desktop session with `bin\Firelight.exe` built:
 
@@ -193,14 +205,14 @@ On the reference hardware build this frame is deterministic with SHA-256 `3b708f
 | `--f12 <png>` | Path for F12 screenshots. |
 | `--uncapped` | Live only: uncapped presentation instead of 60 Hz vsync. |
 | `--software-render` | Force the D3D11 WARP software rasterizer. |
-| `--diagnose` | Verify embedded assets, probe CUDA for reporting, print the diagnostics and exit without D3D initialization. |
+| `--diagnose` | Verify embedded assets, print the static CPU physics and hardware-first/WARP render policy, and exit without D3D initialization. |
 | `--capture <png> --state <state>` | Render one deterministic frame offscreen to PNG. |
 | `--burn-time T` | Combustion-clock target, 0–1800 seconds. |
 | `--refuel-at T` | When to add the spare in `--state refuel` (default 540 s). |
 | `--aim-x X --aim-z Z --aim-yaw DEG --aim-pitch DEG` | Scripted hold pose for `held`/`flight` captures. |
 | `--flight-steps N` | Fixed steps after release for `--state flight` (default 5). |
 
-Environment switches for tests: `FIRELIGHT_BURN_SCALE=<f>` accelerates only the combustion clock (physics remains fixed-step at 60 Hz); `FIRELIGHT_FORCE_WARP=1` forces WARP; `FIRELIGHT_FORCE_NO_CUDA=1` skips the CUDA probe; `FIRELIGHT_SIMULATE_NO_GPU=1` exercises the automatic no-GPU fallback; `FIRELIGHT_CACHE_ROOT=<dir>` relocates the extraction cache; `FIRELIGHT_ASSET_DIR=<dir>` selects an explicit unpacked asset tree. Full details are in [docs/TESTING.md](docs/TESTING.md).
+Environment switches for tests: `FIRELIGHT_BURN_SCALE=<f>` accelerates only the combustion clock (physics remains fixed-step at 60 Hz); `FIRELIGHT_FORCE_WARP=1` forces WARP; `FIRELIGHT_SIMULATE_NO_GPU=1` exercises the automatic no-GPU fallback; `FIRELIGHT_CACHE_ROOT=<dir>` relocates the extraction cache; `FIRELIGHT_ASSET_DIR=<dir>` selects an explicit unpacked asset tree. Full details are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Architecture
 
@@ -226,7 +238,7 @@ Win32 swap chain / deterministic PNG capture
 
 - **`src/final_game.cpp`** owns Win32 input, live timing, CLI parsing, deterministic capture states, and logging. **`src/final_session.*`** owns gameplay state and thermal/burn logic. **`src/stage4_physics.*`** owns the Jolt world and is the single source of truth for log poses, collider scale, contacts, and tight collider bounds.
 - **`src/final_renderer.*`**, **`final_frame.h`**, and the HLSL files (`firelight_render.hlsl` and its includes) implement rendering. **`src/final_hud.*`** and `hud_overlay.hlsl` draw the cached GDI+ HUD overlay.
-- **`src/embedded_assets.*`** verifies and unpacks the embedded RCDATA pack; **`src/backend_probe.*`** reports CUDA availability without using it. **`src/splitwood_collision.h`** holds the extreme-vertex data used to derive each Jolt convex hull from the rendered mesh.
+- **`src/embedded_assets.*`** verifies and unpacks the embedded RCDATA pack; **`src/backend_probe.*`** formats the static backend policy (Jolt CPU physics and hardware-first/WARP rendering) without probing hardware or drivers. **`src/splitwood_collision.h`** holds the extreme-vertex data used to derive each Jolt convex hull from the rendered mesh.
 - **`scripts/pack_assets.py`** validates the runtime inventory, packs the 54 files deterministically, and generates the resource script and pack hash header. **`build.ps1`** drives the MSVC compile, resource compile, link, and native test build.
 - **`lib/Jolt.lib`** is statically linked. **`vendor/JoltPhysics-5.3.0/`** carries the corresponding upstream source/license. All runtime asset bytes live in **`assets/`**.
 

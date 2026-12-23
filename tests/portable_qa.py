@@ -4,7 +4,7 @@
 What it does
   * copies ONLY bin/Firelight.exe into a clean isolated directory and runs it with an
     arbitrary/empty cwd (never the exe dir);
-  * checks --diagnose: embedded pack metadata, cache fresh -> reuse, forced no-CUDA,
+  * checks --diagnose: embedded pack metadata, CPU-only physics and render policy, cache fresh -> reuse,
     stripped environment (FIRELIGHT_CACHE_ROOT only), FIRELIGHT_ASSET_DIR override,
     corrupt cache self-repair, concurrent first-run extraction, and two fatal error paths
     (missing override tree; no writable cache location);
@@ -149,7 +149,8 @@ def main() -> int:
     t1 = r1.get("log_text", "")
     check("diagnose_pack_metadata", f"packSha256={pack_sha}" in t1 and "files=54" in t1 and f"payloadBytes={manifest['payload_bytes']}" in t1,
           "54 files / payload bytes / pack sha match the generated manifest")
-    check("diagnose_physics_cpu_only", "physics=JoltPhysics-CPU" in t1 and "cuda_used=0" in t1 and "physics_cuda_implemented=0" in t1, "physics=JoltPhysics-CPU, cuda_used=0")
+    check("diagnose_physics_cpu_only", "backend: physics=JoltPhysics-CPU active_physics=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP" in t1 and "physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP" in t1,
+          "Jolt physics on CPU; hardware-first-then-WARP render policy")
     m = re.search(r"^assets: mode=embedded .*cacheState=(\w+)", t1, re.M)
     default_cache_state = m.group(1) if m else "?"
     m2 = re.search(r"^assets: root=(.+?) cacheBase=", t1, re.M)
@@ -231,15 +232,16 @@ def main() -> int:
     ts = r_strip.get("log_text", "")
     check("stripped_env_passes_with_explicit_cache_root", r_strip["exit"] == 0 and "cacheState=fresh" in ts and str(stripped_root / "Firelight" / "cache" / cache_key) in ts and "diagnose: PASS" in ts, "env = SystemRoot/WINDIR/SystemDrive + FIRELIGHT_CACHE_ROOT only (no PATH/LOCALAPPDATA/TEMP/FIRELIGHT_*)")
 
-    # Forced CUDA-unavailable diagnostics.
-    r_nocuda = run_case("diag-force-no-cuda", ["--diagnose"], env_extra={"FIRELIGHT_CACHE_ROOT": str(cache_root), "FIRELIGHT_FORCE_NO_CUDA": "1"})
-    tn = r_nocuda.get("log_text", "")
-    check("cuda_unavailable_forces_cpu_report", r_nocuda["exit"] == 0 and "cuda=unavailable" in tn and "continue_on_cpu=1" in tn and "physics=JoltPhysics-CPU" in tn and "FIRELIGHT_FORCE_NO_CUDA" in tn, "cuda=unavailable cuda_used=0 active_physics=JoltPhysics-CPU continue_on_cpu=1")
-    r_host = r1
-    check("host_cuda_probe_truthful", ("cuda=detected-unused" in t1 and "CUDA detected but NOT used" in t1) or ("cuda=unavailable" in t1),
-          "host probe: " + ("CUDA driver present -> detected-unused; CPU solver still active" if "detected-unused" in t1 else "unavailable -> CPU"))
+    # The backend report is a static product policy, not a hardware probe.
+    r_help = run_case("help-backends", ["--help"])
+    th = r_help.get("log_text", "")
+    check("help_documents_cpu_physics_and_warp_rendering", r_help["exit"] == 0 and "Physics: JoltPhysics 5.3.0 static CPU solver, always active." in th and "Rendering: hardware D3D11 GPU is tried first; on failure the app automatically falls back to WARP software rendering." in th,
+          "help documents fixed Jolt CPU physics and the hardware-first/WARP render policy")
     r_warp_diag = run_case("diag-software-render-flag", ["--diagnose", "--software-render"], env_extra={"FIRELIGHT_CACHE_ROOT": str(cache_root)})
-    check("diagnose_software_render_flag_reported", r_warp_diag["exit"] == 0 and "warp_forced=1" in r_warp_diag.get("log_text", ""), "render-policy reported (D3D not initialized in --diagnose)")
+    tw = r_warp_diag.get("log_text", "")
+    check("diagnose_software_render_keeps_cpu_physics_report", r_warp_diag["exit"] == 0 and "physics=JoltPhysics-CPU" in tw and "active_physics=JoltPhysics-CPU" in tw and "render-policy=hardware-first-then-D3D11-WARP" in tw,
+          "presentation override does not change the reported physics backend")
+    check("diagnose_software_render_flag_reported", r_warp_diag["exit"] == 0 and "warp_forced=1" in tw, "render-policy reported (D3D not initialized in --diagnose)")
 
     # Fatal: incomplete FIRELIGHT_ASSET_DIR override -> clear error, exit 7, no D3D init.
     r_badov = run_case("error-bad-override", ["--diagnose"], env_extra={"FIRELIGHT_ASSET_DIR": str(QA / "no-such-asset-tree")})

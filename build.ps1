@@ -103,7 +103,7 @@ if (-not $TestsOnly) {
 }
 
 if (-not $NoTests) {
-    # ---- 3. native session selftest (console, Stage VII core suite: 61 checks) ----
+    # ---- 3. native session selftest (console, Stage VIII suite: 70 checks) ----
     $texe = Join-Path $bin 'FirelightSessionTests.exe'
     Write-Output '-- compiling native session selftest'
     $testArgs = $commonFlags + @('/c') + $commonInc + @("/Fo$obj\") + @((Join-Path $src 'final_session.cpp'), (Join-Path $project 'tests\session_selftest.cpp'))

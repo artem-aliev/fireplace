@@ -38,14 +38,28 @@ executable; no installer. Source and release asset are provided separately.
   it to `%LOCALAPPDATA%\Firelight\cache\<pack-hash>` (temporary fallback);
   nothing is written beside the executable.
 - Hardware D3D11 renderer with automatic WARP software fallback and explicit
-  `--software-render` / `--diagnose` switches. CUDA is probed for reporting
-  only; Jolt on the CPU is the only physics backend.
-- Native session selftest expanded to 68 checks, including hull-vs-rendered
+  `--software-render` / `--diagnose` switches. Jolt on the CPU is always the
+  physics backend; CUDA is not used, required, or checked for.
+- Native session selftest expanded to 70 checks, including hull-vs-rendered
   envelope agreement, volume/mass fractions, deterministic rebuilds, mid-burn
   support on remaining logs, and late-burn support on the hearth slab.
 - Public documentation: English and Russian READMEs, architecture and testing
   guides, setup/contribution rules, PR/issue templates, Apache-2.0 license,
   Jolt MIT notice, Poly Haven CC0 credits, and real-capture hero/screenshots.
+  Both READMEs include a **GPU requirements for good performance** section:
+  hardware Direct3D 11 Feature Level 11.0 is strongly recommended; the
+  validated RTX 3060 12 GB reference host measured about 59–60 FPS during
+  cooling/burning at 1440×810 with vsync; WARP starts without a GPU but only
+  reached about 0.2–3 FPS and is not suitable for play. No universal minimum
+  FPS is claimed.
+
+### Changed
+
+- Refreshed the v0.1 release asset: removed the unused CUDA driver check and all
+  associated diagnostic fields, CLI/log strings, environment switches, tests,
+  and CI settings. `--diagnose` now reports only the static
+  `JoltPhysics-CPU` physics policy and hardware-first/WARP render policy, with
+  no runtime probing. Rendering, shaders, and physics behavior are unchanged.
 
 ### Known limits
 
@@ -59,6 +73,10 @@ executable; no installer. Source and release asset are provided separately.
   support by visible geometry, not a floating log.
 - WARP software rendering is far slower than hardware D3D11 and is not suitable
   for smooth interactive play; no 60 fps WARP claim is made.
+- Validated hardware is one RTX 3060 12 GB machine. Integrated GPUs were not
+  tested and may be slow; other discrete GPUs were not validated. A comparable
+  discrete Direct3D 11 GPU is recommended for 1080p play, not a guaranteed
+  minimum specification.
 - The executable is unsigned. Windows SmartScreen may warn on first launch.
 - Tested reference hardware is one Windows machine with an NVIDIA RTX 3060
   12 GB; no broad GPU compatibility or performance matrix is claimed.

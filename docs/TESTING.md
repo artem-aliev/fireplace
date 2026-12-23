@@ -11,7 +11,7 @@ about honest PASS/FAIL, independent visual review, and evidence.
 | Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.1 result |
 |---|---|---|---|---|
 | Clean build | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean` | No (compile only) | No | Game exe + native selftest exe |
-| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **68 pass / 0 fail** on Stage VIII source |
+| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **70 pass / 0 fail** on Stage VIII source |
 | Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,597,933 payload bytes, deterministic pack SHA-256 |
 | Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **31 / 31** reference pass; picks, throws, ignite, burn, refuel, rekindle, reset |
 | Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | **18 / 18** reference pass; slow, reduced scope |
@@ -49,7 +49,7 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
 ```
 
 - Exit code 0 only when all checks pass; stdout includes per-check lines and
-  `RESULT pass=68 fail=0`; `--out` writes machine-readable JSON including the
+  `RESULT pass=70 fail=0`; `--out` writes machine-readable JSON including the
   check details. `--trace` adds per-step diagnostics for investigation.
   Use `qa-output\session-selftest.log` with PowerShell redirection if you need
   the complete output saved.
@@ -61,7 +61,7 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
   1× burn scale. Do not set `FIRELIGHT_BURN_SCALE` for the native selftest; its
   600 s horizon assertions expect the normal clock.
 
-**Coverage in the 68-check suite**
+**Coverage in the 70-check suite**
 
 - Initial 15-log layout/settle, deterministic energy/pose digest, pickup with
   deterministic jitter and held body out of the solver, held collisions ignored,
@@ -153,8 +153,8 @@ CONTRIBUTING.md (GitHub PR attachments are fine; avoid bloating Git history).
 py -3.12 tests\warp_live_smoke.py
 ```
 
-This sets `FIRELIGHT_FORCE_WARP=1` and `FIRELIGHT_FORCE_NO_CUDA=1`, uses
-800×450 and the slow-software wait/tolerance profile, and stops after the first
+This sets `FIRELIGHT_FORCE_WARP=1`, uses 800×450 and the slow-software
+wait/tolerance profile, and stops after the first
 burnout and reset. It deliberately does not run the full 31-check refuel/
 rekindle suite because software rendering is too slow for those wall-clock
 windows. Expect it to take minutes even for 18 checks; the reference run passed
@@ -242,17 +242,23 @@ cmd /c start "" /wait /b .\bin\Firelight.exe --diagnose --log qa-output\diagnose
 Get-Content qa-output\diagnose.log
 ```
 
-On success the log ends with a `diagnose: PASS assets=54 files 94597933 bytes
-mode=embedded ... physics-backend=JoltPhysics-CPU cuda=... cuda_used=0 ...`
-line and the process exits 0. `--diagnose` runs **before D3D initialization**,
-so it verifies embedded-resource extraction and reports backend policy but does
-not prove that a particular GPU can create a device.
+On success the log includes:
+
+```text
+backend: physics=JoltPhysics-CPU active_physics=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP
+backend: note="Physics is always JoltPhysics-CPU. Rendering uses hardware D3D11 when available and falls back to Microsoft WARP software rendering."
+diagnose: PASS assets=54 files 94597933 bytes mode=embedded ... cacheState=... physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP warp_forced=0
+```
+
+The process exits 0. `--diagnose` runs **before D3D initialization** and reports
+this static policy; it does not query adapters/drivers or prove that a particular
+GPU can create a device. The normal live/capture log's `renderer-backend` line
+reports the D3D11 device actually selected.
 
 | Environment variable | Use |
 |---|---|
 | `FIRELIGHT_FORCE_WARP=1` | Force WARP (same idea as `--software-render`). |
 | `FIRELIGHT_SIMULATE_NO_GPU=1` | QA-only: skip the hardware device attempt and exercise automatic WARP fallback. |
-| `FIRELIGHT_FORCE_NO_CUDA=1` | Skip the CUDA probe; physics still Jolt CPU. |
 | `FIRELIGHT_BURN_SCALE=<float>` | Accelerate only combustion clock for tests (clamped 0.01–1000); physics dt stays 1/60 s. Default 1.0. |
 | `FIRELIGHT_CACHE_ROOT=<dir>` | Override cache root. Cache lands in `<dir>\Firelight\cache\<pack-hash>\`. |
 | `FIRELIGHT_ASSET_DIR=<dir>` | Use an explicit unpacked/modded asset tree (layout `src\*.hlsl`, `assets\splitwood\models`, `assets\log_model`) instead of embedded extraction. |
@@ -264,13 +270,13 @@ and a deterministic capture from that empty cwd, and confirm (a) exit 0/log
 lines, (b) the exe folder contains only `Firelight.exe` afterwards, (c) the PNG
 is produced, and (d) cache files are verified under the cache root. The Stage
 VIII reference run verified 54 files/94,597,933 bytes and `cacheState=fresh`
-then reuse in an independent isolated copy. `--software-render` plus
-`FIRELIGHT_FORCE_NO_CUDA=1` gives a reproducible compatibility run.
+then reuse in an independent isolated copy. `--software-render` gives a
+reproducible compatibility run; it changes presentation only.
 
-Expected CUDA reports on the reference host (driver/library present) were
-`cuda=detected-unused`, `cuda_used=0`; without `nvcuda.dll` or with
-`FIRELIGHT_FORCE_NO_CUDA=1` the probe reports unavailable/forced and continues
-on CPU. Both are truthful: **there is no CUDA acceleration in the product.**
+**No CUDA runtime or driver is required, used, or checked.** There is no GPU
+physics backend: diagnostics report the static `JoltPhysics-CPU` physics policy
+and the hardware-first/WARP render policy. WARP is a slow fallback and is not
+suitable for normal play; see [GPU requirements for good performance](../README.md#gpu-requirements-for-good-performance).
 
 ## 7. Evidence standards and common traps
 

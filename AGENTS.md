@@ -154,9 +154,9 @@ the visible surface. Do not repeat that class of bug.
 - Add a regression check for every bug fix when feasible. It should fail on the
   old behavior and pass on the fix. Keep the old passing checks intact; explain
   any intentional threshold change in the PR.
-- Use `FIRELIGHT_FORCE_NO_CUDA=1` in reproducible QA runs if the CUDA probe is
-  not the subject. Probe both the no-CUDA and CUDA-present paths at least once
-  to verify the reported truth (physics remains Jolt CPU in both).
+- Keep backend diagnostics truthful: they report the static physics/render
+  policy. Do not add hardware, adapter, or driver probes to startup or
+  `--diagnose`, and do not add flags that pretend to select a compute backend.
 - For large runs, record exit codes, runtime, counts, and artifact paths. Do not
   busy-wait on a job forever: collect results, set reasonable timeouts, and
   report a hang/blocker instead of turning it into PASS.
@@ -172,13 +172,16 @@ the visible surface. Do not repeat that class of bug.
   <file>` must report pack hash/count/payload and the active backend policy.
 - Hardware D3D11 is tried first; WARP is the automatic/forced software fallback.
   Never promise 60 fps or “same speed” on WARP. It is extremely slow (about
-  0.5 fps while burning at 800×450 on the reference host); its smoke test is
-  reduced and has extended timeouts. A WARP screenshot has a different
-  performance profile from hardware, even if it shows the same feature.
-- **No CUDA backend exists.** `nvcuda.dll` is probed for diagnostics only.
-  Without it, report CUDA unavailable/continuing on CPU. With it, report
-  `detected-unused`, `cuda_used=0`. All physics is `JoltPhysics-CPU`. Do not
-  write comments, docs, or test names implying otherwise.
+  0.2–3 fps observed across prior tests, including about 0.5 fps while burning
+  at 800×450 on the reference host); its smoke test is reduced and has extended
+  timeouts. A WARP screenshot has a different performance profile from
+  hardware, even if it shows the same feature. Keep the READMEs clear that a
+  hardware Direct3D 11 GPU is strongly recommended for playable performance.
+- **CUDA is not used, required, or checked for.** There is no CUDA runtime or
+  driver requirement, no CUDA physics/render backend, and no detection code,
+  flags, log fields, or tests for it. All physics is `JoltPhysics-CPU`, always.
+  Diagnostics must describe that static policy without probing hardware or
+  drivers; do not imply that CUDA is used, required, or detectable at runtime.
 - Keep Jolt compile defines aligned with `lib/Jolt.lib` (AVX2/AVX/SSE4/FMA etc.).
   Changing them requires matching library rebuild/replacement and a documented
   CPU requirement. Do not silently add architecture-specific requirements.
@@ -195,6 +198,10 @@ the visible surface. Do not repeat that class of bug.
 - Do not accept a universal performance regression for a visual improvement
   without measuring and stating the tradeoff. Do not hide a regression by
   removing quality settings silently; make any tradeoff explicit in docs.
+- Do not invent a universal minimum GPU or minimum-FPS guarantee. The validated
+  v0.1 hardware is one RTX 3060 12 GB host (1440×810, vsync, cooling/burning
+  about 59–60 FPS in prior measured runs); integrated GPUs are untested and may
+  be slow. State these limits when adding performance guidance.
 
 ## 9. Change and PR quality
 

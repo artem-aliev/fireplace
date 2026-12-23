@@ -34,7 +34,7 @@ source is authoritative and this document should be fixed in the same PR.
 | Shaders | `src/firelight_render.hlsl`, `log_burn_char.hlsl`, `contact_fire.hlsl`, `env_render.hlsl`, `legacy_fire.hlsl`, `hud_overlay.hlsl` | Vertex deformation, PBR-ish scanned-material sampling, char/cinder skin and ember fissures, contact-rooted flame tongues, environment/brick/ash shading, HUD layer. The main shader includes the others. |
 | HUD | `src/final_hud.h/.cpp` | GDI+ text/panels/rounded plaques/status timer; caches static layers and redraws time-varying HUD at a throttled rate; real counts from `GameSession`. |
 | Embedded assets | `src/embedded_assets.h/.cpp` | Locate RCDATA resource 101, validate the FLPAK1 archive, unpack/verify into a content-addressed cache, support explicit asset-root override, atomic-ish cache handling, diagnostics. |
-| Backend probe | `src/backend_probe.h/.cpp` | Probes CUDA driver for reporting only; formats physics/render policy lines. Never switches physics away from Jolt CPU. |
+| Backend diagnostic | `src/backend_probe.h/.cpp` | Formats the static physics/render policy lines: Jolt physics on CPU and hardware-first-then-WARP rendering. Performs no hardware, adapter, or driver probing. |
 | Hull source data | `src/splitwood_collision.h` | Extreme vertices derived from split-wood meshes, used to construct Jolt `ConvexHullShape`s with the same mesh-to-body mapping as rendering. |
 | Build and pack | `build.ps1`, `scripts/pack_assets.py`, `artifacts/runtime-bundle.json` | Resolve MSVC/SDK via `vcvars64.bat`, compile `/std:c++20 /O2 /MT`, run packer + `rc.exe`, link static Jolt, compile native test. Packer validates/serializes the 54 runtime files. |
 | Tests and tools | `tests/session_selftest.cpp`, `tests/live_e2e.py`, `tests/warp_live_smoke.py`, `tools/proj.py`, `tools/make_gif.py` | Native deterministic checks; real-window posted-input E2E and forced-WARP smoke; camera projection for aim coordinates; GIF encoding from real frames. |
@@ -49,8 +49,8 @@ boundaries above describe the current v0.1 architecture.
 
 ### Live frame
 
-1. `wWinMain` prepares embedded assets (`PrepareEmbeddedAssets`) and probes the
-   backend. For a live run, it initializes COM/GDI+, creates a `FinalRenderer`
+1. `wWinMain` prepares embedded assets (`PrepareEmbeddedAssets`) and records the
+   static backend policy. For a live run, it initializes COM/GDI+, creates a `FinalRenderer`
    (hardware D3D11 or WARP), a `GameSession`, and the Win32 window.
 2. The window timer accumulates real frame time, clamped to a maximum frame dt.
    `GameSession::Advance(dtWall)` converts it to a whole number of fixed 1/60 s
@@ -184,6 +184,9 @@ It owns:
   `FIRELIGHT_FORCE_WARP=1` bypass hardware deliberately.
   `FIRELIGHT_SIMULATE_NO_GPU=1` exists for QA of the automatic fallback. If WARP
   also fails, report a fatal D3D11 error and exit.
+  Direct3D 11 Feature Level 11.0 is the rendering target and a hardware GPU is
+  strongly recommended for playable performance. WARP is a slow compatibility
+  path only; the READMEs document the validated hardware and measured limits.
 - **Shaders:** compiled at runtime from the verified asset cache using
   `D3DCompileFromFile` (SM5). WARP supports these shaders; that is why the app
   runs without a GPU, only much slower. Shader files are part of the embedded
@@ -239,15 +242,26 @@ It owns:
 
 ## 8. Diagnostics and backend truth
 
-`backend_probe.cpp` loads `nvcuda.dll` if present and calls `cuInit`/device
-query solely for the diagnostic report. It never exposes a compute context to
-the renderer or physics. Reports include:
-`physics=JoltPhysics-CPU cuda=detected-unused cuda_used=0
-physics_cuda_implemented=0 active_physics=JoltPhysics-CPU continue_on_cpu=1`
-or `cuda=unavailable` with the reason. `FIRELIGHT_FORCE_NO_CUDA=1` skips the
-probe. `--diagnose --log <file>` runs asset preparation and this probe before
-D3D initialization, records `diagnose: PASS ...` on success, and exits 0;
-asset failure exits 7. Render policy reports `hardware-first-then-D3D11-WARP`.
+`backend_probe.h/.cpp` is a static policy formatter, not a hardware or driver
+probe. `DescribeBackend()` returns the fixed product facts and `BackendReport()`
+writes:
+
+```text
+backend: physics=JoltPhysics-CPU active_physics=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP
+backend: note="Physics is always JoltPhysics-CPU. Rendering uses hardware D3D11 when available and falls back to Microsoft WARP software rendering."
+```
+
+The module reads no environment switches and performs no adapter or driver
+detection. CUDA is not used, required, or checked for. The live renderer reports
+the D3D11 device actually chosen (`renderer-backend` / `renderer ready` lines);
+`--diagnose` does not initialize D3D.
+
+`--diagnose --log <file>` runs asset preparation and prints this static policy
+before D3D initialization. On success it records a `diagnose: PASS ...` line
+containing `physics-backend=JoltPhysics-CPU`, `render-policy=hardware-first-then-D3D11-WARP`,
+and `warp_forced=<0|1>`, then exits 0; asset failure exits 7.
+`--software-render` changes only the presentation override; the reported physics
+backend remains `JoltPhysics-CPU`.
 
 ## 9. Capture and test hooks
 
