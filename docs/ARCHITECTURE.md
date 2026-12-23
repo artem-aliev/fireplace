@@ -1,7 +1,8 @@
 # Firelight architecture
 
-This document describes the v0.2 codebase (the v0.1 renderer and burn model
-plus the v0.2 shell, gameplay and mass-sized burn timing) in the public
+This document describes the v0.3 codebase (the v0.2 shell, gameplay, mass-sized
+burn timing and floor pass, plus the v0.3 thicker coals, calmer facade and
+adaptive high-resolution rendering) in the public
 repository. It is deliberately concrete: when code and prose disagree, the
 source is authoritative and this document should be fixed in the same PR.
 
@@ -45,7 +46,7 @@ source is authoritative and this document should be fixed in the same PR.
 `src/splitwood_collision.h` is large generated data, not hand-edited code.
 Source names retain historical module prefixes (`stage4_physics`, `final_*`)
 because this repository was extracted from an early prototype; the module
-boundaries above describe the current v0.2 architecture. Comments use feature
+boundaries above describe the current v0.3 architecture. Comments use feature
 names rather than development-stage labels.
 
 ## 3. State and data flow
@@ -132,14 +133,21 @@ normalized burn `t` in 0..1:
 | t | axial (local long axis / Y) | radial (X/Z) |
 |---|---|---|
 | 0.00 | 1.0000 | 1.0000 |
-| 0.25 | 0.8215 | 0.7845 |
-| 0.50 | 0.6782 | 0.6117 |
-| 0.75 | 0.5458 | 0.4518 |
-| 0.95 | 0.4447 | 0.3299 |
-| 1.00 | 0.4200 | 0.3000 |
+| 0.25 | 0.8215 | 0.8092 |
+| 0.50 | 0.6782 | 0.6917 |
+| 0.75 | 0.5458 | 0.6113 |
+| 0.95 | 0.4447 | 0.5682 |
+| 1.00 | 0.4200 | 0.5600 |
 
 The current implementation uses `k = t^0.85`, `axial = 1 - 0.58*k`,
-`radial = 1 - 0.70*k`: a front-loaded heuristic, not a physical mass-loss law.
+`radial = 1 - 0.70*k + 0.26*k²`: a front-loaded heuristic, not a physical
+mass-loss law. The quadratic term is the v0.3 late radial recovery: the
+terminal radius fraction is 0.56 instead of v0.2's 0.30, so the convex blocks
+are chunkier and the hull volume fraction is 0.1316 instead of 0.0378. Early
+and mid burn shrink almost as before; only the late cinders keep bulk. The
+morph is still affine and every collider/mass/inertia update consumes this same
+curve. The thicker terminal hull changes deterministic pile poses, so old and
+new frames at one clock are not pixel-aligned.
 
 - **Jolt side:** `World::setLogBurn(id, t)` rebuilds the convex hull from the
   same extreme vertices with the same affine scale applied to the mesh. It
@@ -252,9 +260,44 @@ It owns:
   firebox flags and a layered grey ash bed with charcoal crumbs, powder grain
   and damp variation. It is a visual layer only: Jolt colliders/poses, the
   camera, fire/smoke code and gameplay are untouched.
+- **Coal/cinder shading and calmer facade (v0.3):** the late `pieceMix` in
+  `firelight_render.hlsl` replaces wood-grain char read with isotropic cinder
+  fields, two-octave crust plates with bump-driven normal relief, fly-ash
+  powder strongest on cooling crust, mineral speckles, and orange glowing
+  windows/veins between plates. A fresh log resting on hot terminal embers
+  gets a `+0.22·emberSeat·freshSeat` char blush at its contact seams. The same
+  shader's `envBrick` and the exterior key/spill colours in `env_render.hlsl`
+  are less saturated with softer bevels and darker, less cream ash;
+  `final_renderer.cpp` makes bounce lights less orange and broadens the
+  ember-bed light (`FB_EMBER_FLUX` 0.140, y 0.092, radius 0.085). These are
+  shading/light changes only; the coal silhouette comes from the shared burn
+  map above, not from a renderer-only remesh.
+- **Adaptive high-resolution path (v0.3):** live windows on surfaces of at
+  least 2560×1440 pixels default to a GPU-work controller in `final_game.cpp`.
+  `FinalRenderer` renders the 3D targets (depth, HDR scene/fire, bloom chain)
+  at `renderW_×renderH_`, while the LDR composite target, swap chain, staging
+  and HUD layers remain native. `CompositeTrimPS` evaluates the 20×11
+  emission trim once into a 1×1 R32_FLOAT target; native-output
+  `CompositeScalePS` samples reduced targets with hardware bilinear
+  filtering, optionally applies a bounded 5-tap unsharp at one source-texel
+  radius to the scene only (`--render-sharpen`, default 0.30), and uses the
+  same trim/highlight rolloff/tone map/gamma/vignette as `CompositePS`.
+  The original `CompositePS` branch is untouched. No flag: native below the
+  threshold, adaptive only at/above it (initial scale 0.500 on ≥0.8 of a
+  3840×2160 surface, else 0.85; floor 0.25, ceiling 1.0). The controller reads
+  GPU work = whole-GPU frame interval − composite interval from hardware
+  timestamps in 0.5 s chunks, targets 12.5 ms, reduces proportionally when
+  work exceeds 14 ms, and raises slowly only after six <10 ms evaluations at
+  ≥59 fps with a 4 s lockout. Every resize/fullscreen toggle re-evaluates the
+  policy. `--render-scale fixed:F | dynamic[:MIN[:MAX]] | native` and
+  `--render-sharpen F` are the explicit test/debug hooks; `fixed:F` is the
+  deterministic capture hook, `dynamic` is live only, and F12/`--capture`
+  otherwise stay native at scale 1.0. Output/HUD stay native but the scaled
+  3D scene is softer than native 4K; see the v0.3 release notes for measured
+  quality and pacing tradeoffs.
 - **HUD:** GDI+ draws the wordmark/status/rack caption/hint strip/panels into a
-  cached bitmap/overlay. The caption reads `v0.2 · REALISTIC FIREPLACE`; the
-  rest of the HUD text is Russian. Static portions are cached; burning-clock
+  cached bitmap/overlay. The caption reads `v0.3 · REALISTIC FIREPLACE`; the text follows the selected English/Russian
+  UI language. Static portions are cached; burning-clock
   redraws are throttled (~10 Hz). `DrawHeldOverlay` draws the held-log marker
   while holding, or (when not holding) the point-select hover hint: a soft warm
   seam along the hovered spare's live pose plus a `ВЗЯТЬ ПОЛЕНО #id` tag.
@@ -283,8 +326,13 @@ It owns:
   - `obj/embedded_assets.rc`: `101 RCDATA "assets.pak"`;
   - `obj/embedded_pack_id.h`: pack SHA-256, file count, payload bytes, resource id;
   - informational manifest/files list in `obj/generated/`.
-  No timestamps enter the archive. v0.2 produces 54 files, 94,635,140 payload
-  bytes, pack SHA-256 `7ee4778f3d55970d96b4ef4ae7acaa3a0860bfac4c9df0e500625e23ba6b5a08`.
+  No timestamps enter the archive. v0.3 produces 54 files, 94,644,724 payload
+  bytes (+5,835 header/table; archive 94,650,559 bytes), pack SHA-256
+  `8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`
+  (cache key `8278d9552dce8c7c1077792449b39121`). The inventory is still the
+  v0.2 baseline: 52/54 match, with `firelight_render.hlsl` and
+  `env_render.hlsl` intentionally pinned at 78,249 B / 70,706 B in
+  `pack_assets.py`.
   The splash JPEG is NOT in this pack: `assets/splash/splash.rc` compiles it
   separately as RCDATA 201 and the link adds that second resource object.
 - **Build (`build.ps1`):** uses `vswhere.exe` to find the latest VS installation
@@ -337,8 +385,10 @@ backend remains `JoltPhysics-CPU`.
   telemetry and diagnostics, and returns 0 on success.
 - The native selftest directly compiles `final_session.cpp` + `stage4_physics.cpp`
   and drives `GameSession` deterministically, including bounds/metrics helpers.
-  v0.2 has 98 checks (70 earlier + 21 for mass-sized timing, R refill and
-  point-select + 7 language/catalogue checks).
+  v0.3 keeps 98 checks (70 earlier + 21 for mass-sized timing, R refill and
+  point-select + 7 language/catalogue). The thick-coal branch updates only the
+  measured late-burn endpoint/volume pins and envelope bounds; gates and count
+  are unchanged.
 - `tests/live_e2e.py` drives the real window (46 checks in v0.2); it starts the
   GUI with `--windowed 1440x810`, seed 7, `FIRELIGHT_BURN_SCALE=24`.
   `tools/proj.py` reproduces the renderer camera projection to pick aim points.
@@ -348,7 +398,10 @@ backend remains `JoltPhysics-CPU`.
   `tests/i18n_e2e.py` covers the language log contract, paired RU/EN offscreen
   captures and splash/hover frames. `tests/warp_live_smoke.py` forces WARP
   through environment variables and reuses the `Live` driver; it was not rerun
-  for merged v0.2.
+  for merged v0.3. `tests/perf_drive.py` drives the real 4K fullscreen window
+  for adaptive-profile evidence; `tools/perf_scale_summary.py`,
+  `tools/upscale_metrics.py` and `tools/inspect_crop.py` parse its logs and
+  measure scaled-vs-native quality.
 - Ignored output directories (`bin/`, `obj/`, `qa-output/`, `captures/`,
   `reports/`, `/release/`) separate build/test products from source.
 

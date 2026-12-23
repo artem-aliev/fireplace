@@ -1,6 +1,6 @@
 # AGENTS.md — working rules for Firelight contributors (human and AI)
 
-These rules come from the development of Firelight up to v0.2. They replace
+These rules come from the development of Firelight up to v0.3. They replace
 older prototype notes that referred to removed experiments, stale controls, or
 documents outside this repository. Read this file, [docs/TESTING.md](docs/TESTING.md),
 and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing code.
@@ -58,10 +58,14 @@ features or a wall of impressive adjectives.
 - Keep the build self-contained: static CRT (`/MT`), static `lib/Jolt.lib`, no
   new runtime DLL dependencies. Do not depend on files outside the repo.
 - `scripts/pack_assets.py` is deterministic and intentionally strict. It checks
-  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; payload 94,635,140
-  bytes) against `artifacts/runtime-bundle.json` and pins the four modified
-  runtime shaders separately. Pack SHA-256 is
-  `7ee4778f3d55970d96b4ef4ae7acaa3a0860bfac4c9df0e500625e23ba6b5a08`.
+  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; v0.3 payload
+  94,644,724 bytes) against the v0.2 `artifacts/runtime-bundle.json` and pins
+  the four editable runtime shaders separately. In v0.3 two of them
+  intentionally differ from that inventory (52/54 match): `firelight_render.hlsl`
+  carries both the adaptive composite entry points and cinder shading, and
+  `env_render.hlsl` carries the calmer facade. Pack SHA-256 is
+  `8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`
+  (54 files, 94,650,559-byte archive including header/table).
 - If you deliberately edit a runtime shader/asset, update the inventory and the
   pinned size/SHA-256 in `pack_assets.py` together, rebuild, verify the pack
   hash, and record the intentional change. Never “fix” a pack error by copying
@@ -94,8 +98,13 @@ the visible surface. Do not repeat that class of bug.
   heat, and scorch kernels must use real contacts/effective dimensions. A cooked
   constant that only looks right at one screenshot is not acceptable.
 - A consumed log must not retain its original full-size hull. It stays as a low
-  dynamic coal-lump body that can support others. Terminal thermal state must
-  not resurrect a consumed log.
+  dynamic coal-lump body that can support others. Since v0.3 the shared late
+  radial curve retains more bulk (`1 − 0.70k + 0.26k²`, terminal axial×radial
+  0.42×0.56, ~13.2% hull volume): early/mid burn is unchanged, the terminal
+  lumps are thicker and stubbier, and the mesh stays an affine wedge rather
+  than rounded cinders. Never add a renderer-only curve or tone down the jitter,
+  support or envelope gates. The native suite stays at 98 checks; its terminal
+  volume/radius pins and envelope bounds were updated with measured evidence.
 - **Test bounds against the actual hull vertices**, not just Jolt's generic
   `GetWorldSpaceBounds` (it transforms the local AABB and over-estimates rotated
   tapered logs). Add tests for collider-vs-rendered envelope at multiple burn

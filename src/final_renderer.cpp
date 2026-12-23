@@ -55,8 +55,11 @@ struct alignas(16) FlameAuxCB {
     XMFLOAT4 rootParams;                     // x = rootCount, y,z,w reserved
     // [fire] procedural smoke plume (must match gSmoke in FlameCB):
     XMFLOAT4 smoke;                          // x = plume base Y (above flame support), y = plume top Y, z = smoke extinction scale (0 = off), w = contact-fire alpha flag
+    // [hi-res] composite/upscale constants (must match gCompA/gCompB in FlameCB):
+    XMFLOAT4 compA;                          // xy = native output size, zw = internal 3D size
+    XMFLOAT4 compB;                          // x = upscale mode (0 passthrough, 1 bilinear, 2 bilinear+sharpen), y = sharpen strength
 };
-static_assert(sizeof(FlameAuxCB) == 96 + 256 + 16 + 32 + 3 * sizeof(XMFLOAT4) * kFinalMaxFireRoots + 2 * sizeof(XMFLOAT4), "FlameAuxCB layout must match HLSL cbuffer FlameCB");
+static_assert(sizeof(FlameAuxCB) == 96 + 256 + 16 + 32 + 3 * sizeof(XMFLOAT4) * kFinalMaxFireRoots + 4 * sizeof(XMFLOAT4), "FlameAuxCB layout must match HLSL cbuffer FlameCB");
 
 // [lighting] Contact-rooted bounce lights (must match cbuffer BounceCB : register(b3)
 // in firelight_render.hlsl).  Filled per frame from the live Jolt contact roots and the
@@ -1002,7 +1005,8 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     // world: EnvPS flame-light loop count must match kFinalMaxFlames (56)
     D3D_SHADER_MACRO envMacros[] = { { "FLB_ENABLE_RELIEF", "1" }, { "ENV_MAX_FLAMES", "56" }, { nullptr, nullptr } };
     ComPtr<ID3DBlob> vsBlob, psBlob, bgVsBlob, bgPsBlob, envPsBlob, rackVsBlob, rackPsBlob, firePsBlob,
-                   legacyFirePsBlob, contactFirePsBlob, bloomPsBlob, compPsBlob, hudVsBlob, hudPsBlob;
+                   legacyFirePsBlob, contactFirePsBlob, bloomPsBlob, compPsBlob, hudVsBlob, hudPsBlob,
+                   compScalePsBlob, compTrimPsBlob;
 
     // [shell] Keep the exact compilation order and flags, but describe
     // the work as data so it can run asynchronously when a progress sink is
@@ -1035,6 +1039,9 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         { i18n::StrId::ShaderComposite,           false, "CompositePS",   "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &compPsBlob },
         { i18n::StrId::ShaderHudVertices,         true,  "HudOverlayVS",  "vs_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &hudVsBlob },
         { i18n::StrId::ShaderHudPixels,           true,  "HudOverlayPS",  "ps_5_0", macros,    D3DCOMPILE_OPTIMIZATION_LEVEL3, &hudPsBlob },
+        // [hi-res] reduced-internal-resolution composite (never used by native captures)
+        { i18n::StrId::ShaderComposite,           false, "CompositeTrimPS",  "ps_5_0", macros, D3DCOMPILE_OPTIMIZATION_LEVEL3, &compTrimPsBlob },
+        { i18n::StrId::ShaderComposite,           false, "CompositeScalePS", "ps_5_0", macros, D3DCOMPILE_OPTIMIZATION_LEVEL3, &compScalePsBlob },
     };
     constexpr int kShaderJobCount = (int)(sizeof(jobs) / sizeof(jobs[0]));
     auto runCompileJobs = [&]() {
@@ -1089,6 +1096,8 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     check(device_->CreatePixelShader(contactFirePsBlob->GetBufferPointer(), contactFirePsBlob->GetBufferSize(), nullptr, &contactFirePS_), "CreatePixelShader(contact fire)");   // [contact fire]
     check(device_->CreatePixelShader(bloomPsBlob->GetBufferPointer(), bloomPsBlob->GetBufferSize(), nullptr, &bloomPS_), "CreatePixelShader(bloom)");
     check(device_->CreatePixelShader(compPsBlob->GetBufferPointer(), compPsBlob->GetBufferSize(), nullptr, &compPS_), "CreatePixelShader(composite)");
+    check(device_->CreatePixelShader(compTrimPsBlob->GetBufferPointer(), compTrimPsBlob->GetBufferSize(), nullptr, &compTrimPS_), "CreatePixelShader(composite trim)");
+    check(device_->CreatePixelShader(compScalePsBlob->GetBufferPointer(), compScalePsBlob->GetBufferSize(), nullptr, &compScalePS_), "CreatePixelShader(composite scale)");
     check(device_->CreateVertexShader(hudVsBlob->GetBufferPointer(), hudVsBlob->GetBufferSize(), nullptr, &hudVS_), "CreateVertexShader(hud overlay)");
     check(device_->CreatePixelShader(hudPsBlob->GetBufferPointer(), hudPsBlob->GetBufferSize(), nullptr, &hudPS_), "CreatePixelShader(hud overlay)");
 
@@ -1213,10 +1222,25 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         fuelVol_.assign((size_t)kFuelW * kFuelH * kFuelD, 0.0f);
     }
 
-    createTargets();
+    offscreenScale_ = std::clamp(cfg.renderScale, 0.25f, 1.0f);
+    sharpenStrength_ = std::clamp(cfg.sharpenStrength, 0.0f, 1.0f);
+    // [hi-res] 1x1 R32_FLOAT target holding the composite emission trim. The
+    // 220-tap trim estimate is evaluated once here instead of once per output
+    // pixel by the scaled composite (the native CompositePS is untouched).
+    if (compTrimPS_ && compScalePS_) {
+        D3D11_TEXTURE2D_DESC tq{};
+        tq.Width = 1; tq.Height = 1; tq.MipLevels = 1; tq.ArraySize = 1;
+        tq.Format = DXGI_FORMAT_R32_FLOAT; tq.SampleDesc.Count = 1; tq.Usage = D3D11_USAGE_DEFAULT;
+        tq.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        check(device_->CreateTexture2D(&tq, nullptr, &trimTex_), "CreateTexture2D(composite trim)");
+        check(device_->CreateRenderTargetView(trimTex_.Get(), nullptr, &trimRtv_), "CreateRTV(composite trim)");
+        check(device_->CreateShaderResourceView(trimTex_.Get(), nullptr, &trimSrv_), "CreateSRV(composite trim)");
+    }
+    createTargets(width_, height_);
     updateCamera();
-    // [perf] optional GPU timestamp instrumentation (off unless FIRELIGHT_PROFILE is set).
-    profileGpu = (std::getenv("FIRELIGHT_PROFILE") != nullptr);
+    // GPU timestamp instrumentation is opt-in: FIRELIGHT_PROFILE=1 for diagnostics,
+    // or cfg.enableGpuTiming for the adaptive high-resolution live path.
+    profileGpu = cfg.enableGpuTiming || (std::getenv("FIRELIGHT_PROFILE") != nullptr);
     if (profileGpu) {
         D3D11_QUERY_DESC qd{};
         qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
@@ -1246,7 +1270,15 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
     initMs = qpc_ms() - tInit;
 }
 
-void FinalRenderer::createTargets() {
+void FinalRenderer::createTargets(int rw, int rh) {
+    // [hi-res] rw/rh = internal 3D size (<= native width_/height_). The LDR
+    // composite target / staging texture stay native: the composite pass always
+    // writes the full output resolution (and the HUD is composited at native).
+    renderW_ = std::min(width_, std::max(1, rw));
+    renderH_ = std::min(height_, std::max(1, rh));
+    renderLogicalScale_ = std::min((float)renderW_ / 1600.0f, (float)renderH_ / 900.0f);
+    renderLogicalOffX_ = ((float)renderW_ - 1600.0f * renderLogicalScale_) * 0.5f;
+    renderLogicalOffY_ = ((float)renderH_ - 900.0f * renderLogicalScale_) * 0.5f;
     rt_.Reset(); rtv_.Reset(); depthTex_.Reset(); dsv_.Reset(); depthSrv_.Reset(); staging_.Reset();
     hdrScene_.Reset(); hdrSceneRtv_.Reset(); hdrSceneSrv_.Reset();
     hdrFire_.Reset(); hdrFireRtv_.Reset(); hdrFireSrv_.Reset();
@@ -1262,7 +1294,7 @@ void FinalRenderer::createTargets() {
     check(device_->CreateRenderTargetView(rt_.Get(), nullptr, &rtv_), "CreateRTV");
     // Depth is R32_FLOAT (no stencil needed) so FirePS can also read it as an SRV and
     // clamp the raymarch at the log surface: smooth occlusion, no step-depth bands.
-    D3D11_TEXTURE2D_DESC dd{}; dd.Width = (UINT)width_; dd.Height = (UINT)height_; dd.MipLevels = 1; dd.ArraySize = 1;
+    D3D11_TEXTURE2D_DESC dd{}; dd.Width = (UINT)renderW_; dd.Height = (UINT)renderH_; dd.MipLevels = 1; dd.ArraySize = 1;
     dd.Format = DXGI_FORMAT_R32_TYPELESS; dd.SampleDesc.Count = 1; dd.Usage = D3D11_USAGE_DEFAULT;
     dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
     check(device_->CreateTexture2D(&dd, nullptr, &depthTex_), "CreateTexture2D(depth)");
@@ -1287,10 +1319,10 @@ void FinalRenderer::createTargets() {
         check(device_->CreateRenderTargetView(*tex, nullptr, rtv), what);
         check(device_->CreateShaderResourceView(*tex, nullptr, srv), what);
     };
-    fireW_ = width_; fireH_ = height_;   // full-resolution fire target (crisp tongue edges)
-    bloomW_ = (width_ + 3) / 4; bloomH_ = (height_ + 3) / 4;
-    bloomWW_ = (width_ + 7) / 8; bloomWH_ = (height_ + 7) / 8;
-    makeHdr(width_, height_, hdrScene_.GetAddressOf(), hdrSceneRtv_.GetAddressOf(), hdrSceneSrv_.GetAddressOf(), "HDR scene target");
+    fireW_ = renderW_; fireH_ = renderH_;
+    bloomW_ = (renderW_ + 3) / 4; bloomH_ = (renderH_ + 3) / 4;
+    bloomWW_ = (renderW_ + 7) / 8; bloomWH_ = (renderH_ + 7) / 8;
+    makeHdr(renderW_, renderH_, hdrScene_.GetAddressOf(), hdrSceneRtv_.GetAddressOf(), hdrSceneSrv_.GetAddressOf(), "HDR scene target");
     makeHdr(fireW_, fireH_, hdrFire_.GetAddressOf(), hdrFireRtv_.GetAddressOf(), hdrFireSrv_.GetAddressOf(), "HDR fire target");
     makeHdr(bloomW_, bloomH_, bloomA_.GetAddressOf(), bloomARtv_.GetAddressOf(), bloomASrv_.GetAddressOf(), "bloom A");
     makeHdr(bloomW_, bloomH_, bloomB_.GetAddressOf(), bloomBRtv_.GetAddressOf(), bloomBSrv_.GetAddressOf(), "bloom B");
@@ -1298,6 +1330,28 @@ void FinalRenderer::createTargets() {
     makeHdr(bloomWW_, bloomWH_, bloomD_.GetAddressOf(), bloomDRtv_.GetAddressOf(), bloomDSrv_.GetAddressOf(), "bloom D");
 
     frame_.assign((size_t)width_ * height_ * 4, 0);
+}
+
+void FinalRenderer::setLiveRenderScale(float scale) {
+    liveScale_ = std::clamp(scale, 0.25f, 1.0f);
+}
+
+void FinalRenderer::setOffscreenRenderScale(float scale) {
+    offscreenScale_ = std::clamp(scale, 0.25f, 1.0f);
+}
+
+void FinalRenderer::retarget(int rw, int rh) {
+    rw = std::min(width_, std::max(1, rw));
+    rh = std::min(height_, std::max(1, rh));
+    if (rw == renderW_ && rh == renderH_ && hdrScene_ && depthTex_) return;
+    // Release every reference to the targets that are about to be recreated
+    // before resetting them (bound RTV/SRVs keep the old D3D resources alive).
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    ctx_->OMSetRenderTargets(1, &nullRtv, nullptr);
+    ID3D11ShaderResourceView* nullSrvs[24] = {};
+    ctx_->PSSetShaderResources(0, 24, nullSrvs);
+    ctx_->Flush();
+    createTargets(rw, rh);
 }
 
 // -----------------------------------------------------------------------------
@@ -1470,7 +1524,14 @@ void FinalRenderer::resize(int w, int h) {
             check(device_->CreateRenderTargetView(bb.Get(), nullptr, &backbufferRtv_), "CreateBackbufferRTV(resize)");
         }
     }
-    createTargets();
+    {
+        // [hi-res] keep the active internal scale across the resize; the next
+        // renderLive()/render() re-checks it against the new native size.
+        const float s = swapChain_ ? liveScale_ : offscreenScale_;
+        const int rw = std::max(1, (int)std::lround((double)w * (double)s));
+        const int rh = std::max(1, (int)std::lround((double)h * (double)s));
+        createTargets(rw, rh);
+    }
     if (swapChain_) createHudResources();
     updateCamera();
 }
@@ -1674,6 +1735,19 @@ void FinalRenderer::render(const GameRenderState& st) { renderInternal(st, false
 void FinalRenderer::renderLive(const GameRenderState& st, const std::vector<uint8_t>* hudOverlayPixels, const std::vector<uint8_t>* hudBasePixels) { renderInternal(st, true, hudOverlayPixels, hudBasePixels); }
 void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const std::vector<uint8_t>* hudOverlayPixels, const std::vector<uint8_t>* hudBasePixels) {
     const double tRender0 = qpc_ms();
+    // [hi-res] Internal 3D scale.  The live path follows liveScale_ (adaptive or
+    // --render-scale fixed); render() (F12 / --capture) follows offscreenScale_,
+    // which is 1.0 (native, original code path) unless --render-scale was given.
+    {
+        const float wantScale = live ? liveScale_ : offscreenScale_;
+        const int rw = std::max(1, (int)std::lround((double)width_ * (double)wantScale));
+        const int rh = std::max(1, (int)std::lround((double)height_ * (double)wantScale));
+        retarget(rw, rh);
+    }
+    // The cheap composite path is used only when explicitly in high-res mode
+    // (adaptive live, fixed live scale < 1) or for a scaled offscreen capture.
+    // Everything else keeps the untouched native CompositePS (byte-exact captures).
+    const bool hiResComposite = live ? (liveAdaptiveComposite_ || liveScale_ < 0.9999f) : (offscreenScale_ < 0.9999f);
     // [polish] per-state framing: wide while interacting, fire hero close-up
     // when the hearth is burning / burned out.  Keeps viewProj_ in sync for HUD
     // projection and screenToWorldPlane() (mouse aim always runs in wide mode).
@@ -1723,7 +1797,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     data.invViewProj = invViewProj_;
     data.camPos = { eye_.x, eye_.y, eye_.z, st.time };
     data.params = { st.time, st.seed, st.exposure, st.ember };
-    data.res = { (float)width_, (float)height_, (float)nb, st.relief };
+    data.res = { (float)renderW_, (float)renderH_, (float)nb, st.relief };
     data.misc = { 0.0f, -0.24f, 0.0f, bgFire };
     for (int i = 0; i < kFinalMaxBodies; ++i) {
         data.bodyPose[i] = (i < nb) ? st.bodyPose[i] : XMFLOAT4{ 0, 0, 0, 0 };
@@ -2132,7 +2206,9 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
                 const float flux = fbRootFlux * o.flux * fl;
                 bounce.pos[bi] = { o.x, o.y, o.z, fbRootSoft };
                 // col.w = per-light specular weight (root clusters keep 1.0)
-                bounce.col[bi] = { flux, (0.36f + 0.11f * o.hot) * flux, (0.095f + 0.045f * o.hot) * flux, fbRootSpec };
+                // [stage12-coals] less saturated warm flux (was 0.36/0.095): the hot shot
+                // glowed neon orange on the red brick; a peachy warm keeps the pool.
+                bounce.col[bi] = { flux, (0.425f + 0.10f * o.hot) * flux, (0.155f + 0.050f * o.hot) * flux, fbRootSpec };
                 bounce.axis[bi] = { 0.0f, 0.0f, 0.0f, 0.0f };
                 ++bi; ++fbRootLights;
             }
@@ -2187,7 +2263,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
                 bounce.pos[bi] = { cx, cy, cz, fbTopSoft };
                 // [round64-tune] top-surface short lines emit mostly diffuse warmth; their
                 // proximity to the logs made grazing highlights too strong -> col.w = FB_TOP_SPEC.
-                bounce.col[bi] = { flux, (0.335f + 0.10f * hot) * flux, (0.075f + 0.035f * hot) * flux, fbTopSpec };
+                bounce.col[bi] = { flux, (0.395f + 0.10f * hot) * flux, (0.125f + 0.040f * hot) * flux, fbTopSpec };
                 bounce.axis[bi] = { ax * seg, ay * seg, az * seg, 0.0f };
                 ++bi; ++fbTopLights;
             }
@@ -2215,7 +2291,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         // (Core sets bodyXform.y = 0 for consumed logs, so gating on xform.y would
         //  drop every ember light exactly when the bed becomes terminal embers.)
         if (contactFireOn && nb > 0) {
-            static const float fbEmberFlux = flameTune("FB_EMBER_FLUX", 0.052f);
+            static const float fbEmberFlux = flameTune("FB_EMBER_FLUX", 0.140f);
             for (int i = 0; i < nb && bi < kFinalMaxBounceLights; ++i) {
                 const XMFLOAT4& p = st.bodyPose[i];
                 if (p.w > 0.5f) continue;
@@ -2238,8 +2314,10 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
                 const float fl = 0.78f + 0.22f * std::sin(tt * rate + phase)
                                        * std::sin(tt * (rate * 0.57f + 0.4f) + phase * 1.8f);
                 const float flux = fbEmberFlux * emb * std::max(fl, 0.25f);
-                bounce.pos[bi] = { p.x, 0.078f, p.z, 0.060f };
-                bounce.col[bi] = { flux, 0.265f * flux, 0.046f * flux, 0.20f };
+                // [stage12-coals] a broader, stronger low ember light: the warm pool
+                // on the ash/hearth was too weak next to the pale powder.
+                bounce.pos[bi] = { p.x, 0.092f, p.z, 0.085f };
+                bounce.col[bi] = { flux, 0.32f * flux, 0.070f * flux, 0.20f };
                 bounce.axis[bi] = { 0.0f, 0.0f, 0.0f, 0.0f };
                 ++bi;
             }
@@ -2345,7 +2423,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     {
         ID3D11RenderTargetView* sceneRtv = hdrSceneRtv_.Get();
         ctx_->OMSetRenderTargets(1, &sceneRtv, dsv_.Get());
-        D3D11_VIEWPORT vp{ logicalOffX_, logicalOffY_, 1600.0f * logicalScale_, 900.0f * logicalScale_, 0.0f, 1.0f };
+        D3D11_VIEWPORT vp{ renderLogicalOffX_, renderLogicalOffY_, 1600.0f * renderLogicalScale_, 900.0f * renderLogicalScale_, 0.0f, 1.0f };
         ctx_->RSSetViewports(1, &vp);
         uploadFrame(0.0f, bgFire);
         ctx_->IASetInputLayout(nullptr);
@@ -2432,11 +2510,11 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
     // No depth attachment here: FirePS reads the R32_FLOAT scene depth as an SRV and
     // clamps its rays at the log surface, which occludes fire behind the pile smoothly.
     {
-        const float fx = (float)fireW_ / (float)std::max(1, width_);
-        const float fy = (float)fireH_ / (float)std::max(1, height_);
+        const float fx = (float)fireW_ / (float)std::max(1, renderW_);
+        const float fy = (float)fireH_ / (float)std::max(1, renderH_);
         ID3D11RenderTargetView* frtv = hdrFireRtv_.Get();
         ctx_->OMSetRenderTargets(1, &frtv, nullptr);
-        D3D11_VIEWPORT fvp{ logicalOffX_ * fx, logicalOffY_ * fy, 1600.0f * logicalScale_ * fx, 900.0f * logicalScale_ * fy, 0.0f, 1.0f };
+        D3D11_VIEWPORT fvp{ renderLogicalOffX_ * fx, renderLogicalOffY_ * fy, 1600.0f * renderLogicalScale_ * fx, 900.0f * renderLogicalScale_ * fy, 0.0f, 1.0f };
         ctx_->RSSetViewports(1, &fvp);
         ctx_->IASetInputLayout(nullptr);
         ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -2504,18 +2582,51 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         // [perf] live: tonemap straight into the swap-chain back buffer (no readback);
         // offscreen: unchanged render target rt_ whose pixels feed F12 / --capture.
         ID3D11RenderTargetView* rtvp = (live && backbufferRtv_) ? backbufferRtv_.Get() : rtv_.Get();
-        ctx_->OMSetRenderTargets(1, &rtvp, nullptr);
-        D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)width_, (float)height_, 0.0f, 1.0f };
-        ctx_->RSSetViewports(1, &vp);
         ctx_->OMSetDepthStencilState(depthOff_.Get(), 0);
         ctx_->OMSetBlendState(blendOpaque_.Get(), nullptr, 0xffffffff);
         ctx_->VSSetShader(bgVS_.Get(), nullptr, 0);
-        ctx_->PSSetShader(compPS_.Get(), nullptr, 0);
-        ID3D11ShaderResourceView* csrvs[4] = { hdrSceneSrv_.Get(), hdrFireSrv_.Get(), bloomASrv_.Get(), bloomCSrv_.Get() };
-        ctx_->PSSetShaderResources(7, 4, csrvs);
-        ctx_->Draw(3, 0);
         ID3D11ShaderResourceView* noSrv[4] = { nullptr, nullptr, nullptr, nullptr };
-        ctx_->PSSetShaderResources(7, 4, noSrv);
+        if (hiResComposite) {
+            // [hi-res] (a) emission trim: the exact 20x11 / 220-tap estimate is
+            // evaluated once into a 1x1 R32_FLOAT target instead of once per
+            // output pixel, then (b) the native-output composite resamples the
+            // reduced internal HDR targets with hardware bilinear filtering and
+            // an optional light unsharp mask (mode 2).
+            ctx_->OMSetRenderTargets(1, &trimRtv_, nullptr);
+            D3D11_VIEWPORT tv{ 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+            ctx_->RSSetViewports(1, &tv);
+            ctx_->PSSetShader(compTrimPS_.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* fsrv[1] = { hdrFireSrv_.Get() };
+            ctx_->PSSetShaderResources(7, 1, fsrv);
+            ctx_->Draw(3, 0);
+            ID3D11ShaderResourceView* none = nullptr;
+            ctx_->PSSetShaderResources(7, 1, &none);
+            ctx_->OMSetRenderTargets(1, &rtvp, nullptr);
+            D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)width_, (float)height_, 0.0f, 1.0f };
+            ctx_->RSSetViewports(1, &vp);
+            const bool scaledInternal = renderW_ != width_ || renderH_ != height_;
+            const bool sharpen = scaledInternal && sharpenStrength_ > 0.004f;
+            aux.compA = { (float)width_, (float)height_, (float)renderW_, (float)renderH_ };
+            aux.compB = { scaledInternal ? (sharpen ? 2.0f : 1.0f) : 0.0f, sharpenStrength_, 0.0f, 0.0f };
+            uploadAux();
+            ctx_->PSSetShader(compScalePS_.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* csrvs[4] = { hdrSceneSrv_.Get(), hdrFireSrv_.Get(), bloomASrv_.Get(), bloomCSrv_.Get() };
+            ctx_->PSSetShaderResources(7, 4, csrvs);
+            ctx_->PSSetShaderResources(12, 1, trimSrv_.GetAddressOf());
+            ctx_->Draw(3, 0);
+            ctx_->PSSetShaderResources(7, 4, noSrv);
+            ctx_->PSSetShaderResources(12, 1, &none);
+        } else {
+            // Original native composite: unchanged, byte-exact captures.
+            ctx_->OMSetRenderTargets(1, &rtvp, nullptr);
+            D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)width_, (float)height_, 0.0f, 1.0f };
+            ctx_->RSSetViewports(1, &vp);
+            ctx_->PSSetShader(compPS_.Get(), nullptr, 0);
+            ID3D11ShaderResourceView* csrvs[4] = { hdrSceneSrv_.Get(), hdrFireSrv_.Get(), bloomASrv_.Get(), bloomCSrv_.Get() };
+            ctx_->PSSetShaderResources(7, 4, csrvs);
+            ctx_->Draw(3, 0);
+            ctx_->PSSetShaderResources(7, 4, noSrv);
+        }
     }
     profMark(5);
 
@@ -2636,7 +2747,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             ctx_->Unmap(stg.Get(), 0);
         };
         dumpHdr(hdrFire_.Get(), fireW_, fireH_, "fire");
-        dumpHdr(hdrScene_.Get(), width_, height_, "scene");
+        dumpHdr(hdrScene_.Get(), renderW_, renderH_, "scene");
         char fpath[1024];
         sprintf_s(fpath, "%s\\fuel_%d.bin", dbgDir, dbgFrame);
         if (FILE* f = std::fopen(fpath, "wb")) {

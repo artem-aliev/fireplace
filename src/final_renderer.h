@@ -47,6 +47,16 @@ struct FinalRendererConfig {
     std::filesystem::path ashPath;
     int width = 1440;
     int height = 810;
+    // [hi-res] Requested internal 3D scale for deterministic captures (1 =
+    // native). The live path uses setLiveRenderScale() instead; F12/--capture
+    // stay native unless --render-scale explicitly asks for a scaled capture.
+    float renderScale = 1.0f;
+    // [hi-res] Strength of the light unsharp mask applied to the scene when
+    // the internal 3D target is smaller than the native output (0 = bilinear).
+    float sharpenStrength = 0.30f;
+    // [hi-res] Create GPU timestamp queries even without FIRELIGHT_PROFILE:
+    // the adaptive live path needs the measured GPU frame cost as its signal.
+    bool enableGpuTiming = false;
     // [portable] --software-render: skip hardware and use WARP.
     // (FIRELIGHT_FORCE_WARP=1 is checked inside FinalRenderer::init as well.)
     bool forceWarp = false;
@@ -82,6 +92,18 @@ public:
     bool initLive(HWND hwnd);
     bool liveReady() const { return swapChain_ != nullptr; }
     void renderLive(const GameRenderState& st, const std::vector<uint8_t>* hudOverlayPixels, const std::vector<uint8_t>* hudBasePixels);
+    // [hi-res] Live-only internal 3D scale. width()/height() and the HUD stay
+    // native; render() (F12 / --capture) keeps using offscreenScale_.
+    void setLiveRenderScale(float scale);
+    // [hi-res] Offscreen test override (--capture --render-scale fixed:F).
+    void setOffscreenRenderScale(float scale);
+    // [hi-res] Adaptive live path: use the cheap trim pass + scale composite
+    // even when the scale has climbed back to 1.0 (native), so the composite
+    // cost does not jump discontinuously at the cap.
+    void setLiveAdaptiveComposite(bool on) { liveAdaptiveComposite_ = on; }
+    int renderWidth() const { return renderW_; }
+    int renderHeight() const { return renderH_; }
+    float liveRenderScale() const { return liveScale_; }
     bool uncapped = false;             // live: Present(0[, ALLOW_TEARING]) instead of vsync Present(1)
     int presentMode = 0;               // 0 = vsync, 1 = uncapped + tearing allowed, 2 = uncapped discard
     bool tearingSupported = false;
@@ -165,6 +187,13 @@ private:
     ComPtr<ID3D11DeviceContext> ctx_;
     ComPtr<ID3D11VertexShader> vs_, bgVS_, rackVS_;
     ComPtr<ID3D11PixelShader> ps_, bgPS_, firePS_, legacyFirePS_, contactFirePS_, bloomPS_, compPS_, rackPS_;
+    // [hi-res] cheap composite for reduced internal resolution: 220-tap trim
+    // -> 1x1 pass, then a native-output composite with hardware bilinear or a
+    // light sharpening resample. Native captures keep compPS_ untouched.
+    ComPtr<ID3D11PixelShader> compScalePS_, compTrimPS_;
+    ComPtr<ID3D11Texture2D> trimTex_;
+    ComPtr<ID3D11RenderTargetView> trimRtv_;
+    ComPtr<ID3D11ShaderResourceView> trimSrv_;
     // [environment] fireplace environment backdrop (EnvPS, env_render.hlsl)
     ComPtr<ID3D11PixelShader> envPS_;
     ComPtr<ID3D11InputLayout> layout_, rackLayout_;
@@ -219,6 +248,11 @@ private:
     ComPtr<ID3D11ShaderResourceView> fuelSrv_;
     std::vector<float> fuelVol_;
     float lastFuelMax_ = 0.0f;   // max voxel of the last buildFuelVolume() (young-fire normalisation)
+    int renderW_ = 0, renderH_ = 0;   // internal 3D size (<= native width_/height_)
+    float liveScale_ = 1.0f;
+    float offscreenScale_ = 1.0f;
+    bool liveAdaptiveComposite_ = false;
+    float sharpenStrength_ = 0.30f;   // [hi-res] light unsharp amount for upscaling
     int fireW_ = 0, fireH_ = 0, bloomW_ = 0, bloomH_ = 0, bloomWW_ = 0, bloomWH_ = 0;
 
     std::vector<Material> materials_;
@@ -234,9 +268,11 @@ private:
     DirectX::XMFLOAT3 eye_{};
     DirectX::XMFLOAT3 camRight_{ 0.997564f, 0.0f, -0.069756f };
     float logicalScale_ = 1.0f, logicalOffX_ = 0.0f, logicalOffY_ = 0.0f;
+    float renderLogicalScale_ = 1.0f, renderLogicalOffX_ = 0.0f, renderLogicalOffY_ = 0.0f;
     std::vector<uint8_t> frame_;
 
-    void createTargets();
+    void createTargets(int rw, int rh);
+    void retarget(int rw, int rh);
     // viewMode: 0 = wide/default framing (whole rack + hearth), 1 = fire hero
     // close-up (burning / burned-out; hearth fills the frame, rack cropped right).
     void updateCamera(int viewMode = 0);

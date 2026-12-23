@@ -124,6 +124,9 @@ float4 gRootData[36];   // x = height H (m), y = phase, z = intensity 0..1, w = 
     float4 gRootParams;     // x = active root count, yzw reserved
     // [fire] procedural smoke plume (see contact_fire.hlsl gSmoke):
     float4 gSmoke;          // x = plume base Y (top of flame support), y = plume top Y, z = smoke extinction scale (0 = off), w = 1 when the contact shader writes smoke coverage in alpha
+    // [hi-res adaptive rendering] scale-composite constants (FinalRenderer::renderInternal):
+    float4 gCompA;          // xy = native output size (composite viewport), zw = internal 3D target size
+    float4 gCompB;          // x = upscale mode (0 passthrough at native size, 1 bilinear, 2 bilinear + light sharpen), y = sharpen strength
 };
 #include "legacy_fire.hlsl"
 #include "contact_fire.hlsl"
@@ -140,6 +143,7 @@ Texture2D<float4> gPost1  : register(t8);   // composite: fire HDR
 Texture2D<float4> gPost2  : register(t9);   // composite: tight bloom
 Texture2D<float4> gPost3  : register(t10);  // composite: wide bloom
 Texture2D<float>  gSceneDepth : register(t11); // scene depth (R32_FLOAT), read by FirePS
+Texture2D<float>  gPost4 : register(t12);      // [hi-res] 1x1 composite emission trim (R32_FLOAT), only read by CompositeScalePS
 // [splitwood] VS-only per-draw body slot (one tiny immutable CB per body).
 cbuffer DrawCB : register(b2) {
     uint gDrawBody;
@@ -689,7 +693,11 @@ float4 PSMain(VSOut i) : SV_Target {
     // --- shared pyrolysis include (assets/log_model/log_burn.hlsl) ----------------
     FLBInput bi;
     bi.position = i.lp;
-    bi.normal = Nb;
+    // [coals r3] let the grain normal map fade out as the cinder finish takes over:
+    // at late burn the streaked oak relief read as a wooden plank with gold flecks.
+    // The cinder crust below then supplies its own lumpy directional relief.
+    float grainFade = smoothstep(0.56, 0.92, saturate(dims.z));
+    bi.normal = normalize(lerp(Nb, N, 0.85 * grainFade));
     bi.albedo = albedo;
     bi.roughness = roughBase;
     bi.contact = contact;
@@ -702,55 +710,114 @@ float4 PSMain(VSOut i) : SV_Target {
     bi.species = therm.w;      // host now packs the species index here (was: burn)
     bi.charHeat = saturate(charHeat);   // [char] hot-contact exposure 0..1
     FLBParams bp;
-    bp.progress = saturate(dims.z);
+    // [coals] ember seat: a fresh log that really touches hot TERMINAL
+    // embers (contact slots of kind 1 with hotness) while the bed still holds
+    // residual emberHeat picks up a char blush / smoulder at those seams.  A log
+    // dropped on actively burning wood (refuel) has kind-0 wood contacts and
+    // keeps the lighter raw-wood read.  Pure shading from existing contact data.
+    float seatW = 0.0;
+    [loop] for (int ck2 = 0; ck2 < CONTACTS_PER_BODY; ck2++) {
+        float4 cc2 = gBodyContact[bid * CONTACTS_PER_BODY + ck2];
+        float4 ch2 = gBodyContactHeat[bid * CONTACTS_PER_BODY + ck2];
+        if (cc2.w > 0.001 && ch2.y > 0.5 && ch2.y < 1.5) seatW += cc2.w * saturate(ch2.x);
+    }
+    float bedEmber = 0.0;
+    [loop] for (int jj = 0; jj < (int)gRes.z; jj++) {
+        uint fj2 = (uint)max(round(gBodyFuelInfo[jj].w), 0.0);
+        if ((fj2 & 2u) != 0u) bedEmber = max(bedEmber, saturate(gBodyFuel[jj].w));
+    }
+    float emberSeat = saturate(seatW) * smoothstep(0.35, 0.80, bedEmber);
+    // only a JUST-LANDED log (low own progress) shows the ember-kiss; logs already
+    // well into their own burn keep the accepted char front unchanged.
+    float freshSeat = 1.0 - smoothstep(0.02, 0.18, saturate(dims.z));
+    bp.progress = saturate(dims.z + 0.22 * emberSeat * freshSeat);
     bp.time = gParams.x;
     bp.seed = gParams.y;
     float emberDrive = fuelAsh ? saturate(fuel.w) : saturate(therm.y);
     bp.emberIntensity = gParams.w * emberDrive;
-    bp.relief = gRes.w;
+    // [coals r4] the shared char-crack relief is laid out along the wood fibres; at
+    // late burn it made the cinder read as a grained plank.  Fade it as the cinder
+    // finish takes over (the crust bump above then carries the relief).
+    bp.relief = gRes.w * (1.0 - 0.80 * grainFade);
     FLBResult br = flbEvaluate(bi, bp);
 
     // ---- [burn geometry] charcoal / ember finish for the collapsing log ----------
     // The material cross-fades from the pyrolysis finish to dark cinder skin as
-    // the SAME shrinking mesh collapses (no detached pieces any more): coarse
-    // cinder skin, sparse fly-ash dust, glassy roughness and procedural ember
-    // fissures breathing with the deterministic fire clock on the hull surface.
-    // pieceMix follows the core per-log burn progress that also drives the
-    // collider shrink; the fissure hash keeps using the baked chunk id.
+    // the SAME shrinking mesh collapses (no detached pieces any more).
+    // [coals] The cinder is no longer a scaled copy of the wood grain:
+    // coarse crust plates (bump-driven, matte) carry pale fly-ash powder that
+    // settles mostly on COOLED surface, while still-hot crust windows part along
+    // contraction cracks and show the orange ember core.  Everything here is
+    // shading only (albedo / normal / emission); the silhouette stays the exact
+    // burn-deformed hull built by the world's applied burn curve.
     float pieceMix = smoothstep(0.56, 0.96, saturate(dims.z));
     if (pieceMix > 0.001) {
         uint pc = i.chunk;
         uint pkey = v7HashU(seed * 0x45d9f3bu + bid * 0x9E3779B1u + pc * 0x85EBCA77u + 0x51ED270Bu);
         float pr1 = v7R(pkey, 21u), pr2 = v7R(pkey, 22u), pr3 = v7R(pkey, 23u), pr4 = v7R(pkey, 24u);
         float3 P0 = i.lp;
-        float3 coalN1 = flbFbm3(P0 * float3(29.0, 105.0, 105.0) + float3(pr1 * 9.0, pr2 * 7.0, pr3 * 5.0), seed + 701u + pc * 13u, 3);
-        float3 coalN2 = flbFbm3(P0 * float3(74.0, 190.0, 190.0) + float3(pr2 * 11.0, pr3 * 4.0, pr1 * 6.0), seed + 733u + pc * 17u, 2);
-        float3 cinder = charCol * 0.23;
-        cinder *= 0.52 + 0.85 * coalN1;
-        cinder = lerp(cinder, float3(0.034, 0.032, 0.030) * (0.52 + 0.90 * coalN2), 0.50 + 0.30 * pr4);
-        float dust = smoothstep(0.48, 0.76, flbFbm3(P0 * float3(19.0, 84.0, 84.0) + float3(pr3 * 8.0, pr1 * 5.0, pr2 * 7.0), seed + 769u + pc * 7u, 3));
-        cinder = lerp(cinder, ashCol * 0.30, dust * 0.24);
-        br.albedo = lerp(br.albedo, cinder, pieceMix);
-        br.roughness = lerp(br.roughness, 0.80 + 0.12 * coalN2, pieceMix);
+        // [coals] isotropic-ish lump fields: the old (29,105,105) streaks read as wood grain
+        float3 coalN1 = flbFbm3(P0 * float3(50.0, 72.0, 72.0) + float3(pr1 * 9.0, pr2 * 7.0, pr3 * 5.0), seed + 701u + pc * 13u, 3);
+        float3 coalN2 = flbFbm3(P0 * float3(132.0, 176.0, 176.0) + float3(pr2 * 11.0, pr3 * 4.0, pr1 * 6.0), seed + 733u + pc * 17u, 2);
+        // [gameplay] ember glow uses HEAT: detached live pieces follow the
+        // contact heat (therm.x), consumed coals follow the residual emberHeat
+        // (fuel.w) which decays after the last log is gone -> cold coals go dark.
+        float coalHeat = fuelAsh ? saturate(fuel.w) : saturate(therm.x);
+        float chill = saturate(1.0 - coalHeat);
 
-        float ridgeA = 1.0 - abs(2.0 * flbFbm3(P0 * float3(58.0, 86.0, 86.0) + float3(pr1 * 7.0, pr2 * 5.0, pr3 * 9.0), seed + 797u + pc * 19u, 3) - 1.0);
-        float ridgeB = flbFbm3(P0 * float3(19.0, 52.0, 52.0) + float3(pr4 * 6.0, pr1 * 8.0, pr2 * 2.0), seed + 829u + pc * 11u, 3);
+        // ---- cinder crust: chunky 2-octave plate field + analytic bump gradient
+        float3 clP = P0 * float3(58.0, 70.0, 70.0) + float3(pr1 * 3.1, pr2 * 2.3, pr3 * 4.7);
+        uint clSeed = seed + 853u + pc * 29u;
+        float cl0 = flbFbm3(clP, clSeed, 2);
+        float clx = flbFbm3(clP + float3(0.32, 0.0, 0.0), clSeed, 2);
+        float cly = flbFbm3(clP + float3(0.0, 0.32, 0.0), clSeed, 2);
+        float clz = flbFbm3(clP + float3(0.0, 0.0, 0.32), clSeed, 2);
+        float3 clGrad = float3(clx - cl0, cly - cl0, clz - cl0);
+        float crust = smoothstep(0.36, 0.70, cl0);
+
+        // dark porous cinder: keep only a trace of the wood-grain char palette
+        float3 cinder = float3(0.026, 0.024, 0.022) * (0.50 + 0.92 * coalN1);
+        cinder = lerp(cinder, charCol * 0.11, 0.34);            // trace of the old char palette
+        cinder *= 0.62 + 0.55 * (0.35 + 0.65 * coalN2);         // porous flecks
+        cinder *= 0.72 + 0.42 * crust;
+
+        // ---- fly-ash coating: powder settles on raised crust, thickest when the
+        // lump is no longer hot; mineral speckles stay visible while it is warm.
+        float dustN = flbFbm3(P0 * float3(23.0, 88.0, 88.0) + float3(pr3 * 8.0, pr1 * 5.0, pr2 * 7.0), seed + 769u + pc * 7u, 3);
+        float dust = smoothstep(0.46, 0.74, dustN);
+        float speckN = flbFbm3(P0 * float3(260.0, 420.0, 420.0) + float3(pr2 * 17.0, pr3 * 13.0, pr1 * 11.0), seed + 907u + pc * 31u, 2);
+        float speck = smoothstep(0.62, 0.80, speckN);
+        float ashCoat = saturate(dust * crust * (0.16 + 0.72 * chill) + speck * (0.10 + 0.62 * chill));
+        float3 powder = ashCol * (0.40 + 0.12 * speck) * (0.80 + 0.30 * crust);
+        cinder = lerp(cinder, powder, ashCoat);
+        br.albedo = lerp(br.albedo, cinder, pieceMix);
+        br.roughness = lerp(br.roughness, 0.84 + 0.10 * coalN2 + 0.08 * ashCoat, pieceMix);
+        // crust relief: raise/lower the shading normal from the same plate field
+        // (nominal-local gradient, radial weights larger than axial because the raw
+        // mesh x axis is the long axis).  Relief is strongest where ash is thin,
+        // so the glowing windows read as dark crust parting over embers.
+        float bumpGain = (1.10 + 0.45 * crust) * (1.0 - 0.45 * ashCoat);
+        br.normal = normalize(br.normal - clGrad * bumpGain * float3(1.00, 1.30, 1.30) * pieceMix);
+
+        float ridgeA = 1.0 - abs(2.0 * flbFbm3(P0 * float3(72.0, 86.0, 86.0) + float3(pr1 * 7.0, pr2 * 5.0, pr3 * 9.0), seed + 797u + pc * 19u, 3) - 1.0);
+        float ridgeB = flbFbm3(P0 * float3(34.0, 50.0, 50.0) + float3(pr4 * 6.0, pr1 * 8.0, pr2 * 2.0), seed + 829u + pc * 11u, 3);
         float vein = smoothstep(0.86, 0.97, ridgeA + 0.06 * (ridgeB - 0.5));
         float hot = smoothstep(0.47, 0.69, ridgeB + 0.12 * (coalN2 - 0.5));
         float breath = 0.80 + 0.20 * sin(gParams.x * (1.35 + 1.70 * pr1) + pr2 * 6.2831853)
                      * sin(gParams.x * (0.61 + 0.50 * pr3) + pr4 * 5.1);
         breath = saturate(breath);
         // Only some lumps are still properly hot; others are dark, dusty charcoal.
-        float pieceHot = 0.20 + 0.80 * pr4;
+        float pieceHot = 0.26 + 0.74 * pr4;
         float emberCore = hot * hot * smoothstep(0.44, 0.85, pr4);
-        float eGlow = saturate((0.050 * hot + 1.45 * vein * hot + 0.17 * emberCore) * breath * pieceHot * 1.30);
+        // glowing windows: hot cells open where the dark crust is thin
+        float win = smoothstep(0.42, 0.74, ridgeB + 0.26 * (0.5 - crust) + 0.10 * (coalN2 - 0.5));
+        float eRaw = (0.040 * hot + 1.05 * vein * hot + 0.50 * win * hot + 0.15 * emberCore) * breath * pieceHot * 1.30;
+        // ash chokes the glow: a sparsely coated hot crust still breathes orange,
+        // while a cooled, powder-covered lump keeps only a few deep-red pinpoints.
+        float eGlow = saturate(eRaw * (1.0 - 0.70 * ashCoat));
         float3 eCol = lerp(float3(0.50, 0.035, 0.004), float3(1.0, 0.20, 0.018), smoothstep(0.03, 0.42, eGlow));
-        eCol = lerp(eCol, float3(1.0, 0.47, 0.10), smoothstep(0.42, 0.90, eGlow));
-        // [gameplay] ember glow uses HEAT: detached live pieces follow the
-        // contact heat (therm.x), consumed coals follow the residual emberHeat
-        // (fuel.w) which decays after the last log is gone -> cold coals go dark.
-        float coalHeat = fuelAsh ? saturate(fuel.w) : saturate(therm.x);
-        float3 coalEmission = eCol * (pow(max(eGlow, 0.0), 1.35) * 0.62 + eGlow * 0.08)
+        eCol = lerp(eCol, float3(1.0, 0.38, 0.065), smoothstep(0.42, 0.90, eGlow));
+        float3 coalEmission = eCol * (pow(max(eGlow, 0.0), 1.35) * 0.80 + eGlow * 0.10)
                             * gParams.w * coalHeat;
         // Heat fades at burn-out while the coals stay warm: blend from the log's
         // heat-coupled crack emission to a self-contained ember budget.
@@ -1260,6 +1327,91 @@ float4 CompositePS(BgOut i) : SV_Target {
     c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
     c = pow(saturate(c), 1.0 / 2.2);
 
+    float2 q = (uv - 0.5) * 2.0;
+    float vig = 1.0 - 0.24 * saturate((q.x * q.x + q.y * q.y) * 0.55);
+    c *= vig;
+    return float4(c, 1.0);
+}
+
+// -----------------------------------------------------------------------------
+// [hi-res adaptive rendering] Cheap composite for a reduced internal 3D target.
+//
+// Native captures / native live keep using CompositePS above (byte-exact).  When
+// the interactive default runs at a high-resolution surface (or a test passes
+// --render-scale fixed:F to a capture) the 3D scene is rendered into a smaller
+// HDR target, and these two entry points finish the frame at native output size:
+//
+//   CompositeTrimPS  : evaluates the 20x11 fire-coverage emission trim ONCE
+//                      into a 1x1 R32_FLOAT target. CompositePS re-evaluates
+//                      the same 220 bilinear taps for every output pixel, which
+//                      is the dominant cost of a native 4K composite.
+//   CompositeScalePS : full native-resolution pass. It samples the reduced
+//                      scene/fire with the hardware bilinear filter (1 tap),
+//                      optionally adds a light 5-tap unsharp mask at one SOURCE
+//                      texel radius on the scene only, and reads the trim as a
+//                      single 1x1 sample. Same tone map / highlight rolloff /
+//                      vignette as CompositePS, so the look is unchanged.
+// -----------------------------------------------------------------------------
+float4 CompositeTrimPS(BgOut i) : SV_Target {
+    // Same 20x11 grid, summation order and constants as CompositePS.
+    float sumE = 0.0;
+    const int AGX = 20;
+    const int AGY = 11;
+    for (int gy = 0; gy < AGY; ++gy) {
+        for (int gx = 0; gx < AGX; ++gx) {
+            float2 guv = (float2(gx, gy) + 0.5) / float2((float)AGX, (float)AGY);
+            float3 e = gPost1.SampleLevel(gSampClamp, guv, 0).rgb;
+            sumE += dot(e, float3(0.2126, 0.7152, 0.0722));
+        }
+    }
+    float avgE = sumE / (float)(AGX * AGY);
+    float trim = clamp(pow(0.0186 / (avgE + 1e-4), 1.15), 0.62, 2.10);
+    return float4(trim, 0.0, 0.0, 1.0);
+}
+
+float4 CompositeScalePS(BgOut i) : SV_Target {
+    // Composite always writes the native output resolution.
+    float2 uv = i.pos.xy / max(gCompA.xy, float2(1.0, 1.0));
+    float3 scene;
+    if (gCompB.x > 1.5) {
+        // Bilinear resample (hardware filter) + light unsharp mask measured in
+        // SOURCE texels, so the sharpening strength does not depend on the scale.
+        float2 ts = 1.0 / max(gCompA.zw, float2(1.0, 1.0));
+        float3 c = gPost0.SampleLevel(gSampClamp, uv, 0).rgb;
+        float3 n = gPost0.SampleLevel(gSampClamp, uv + float2(0.0, -ts.y), 0).rgb;
+        float3 s = gPost0.SampleLevel(gSampClamp, uv + float2(0.0,  ts.y), 0).rgb;
+        float3 w = gPost0.SampleLevel(gSampClamp, uv + float2(-ts.x, 0.0), 0).rgb;
+        float3 e = gPost0.SampleLevel(gSampClamp, uv + float2( ts.x, 0.0), 0).rgb;
+        float3 detail = c - 0.25 * (n + s + w + e);
+        // Bound the correction to half of the local midpoint so hot fire-lit
+        // edges cannot ring or overshoot into clipping.
+        float3 lim = 0.5 * (c + 0.25 * (n + s + w + e)) + 1.0e-4;
+        detail = clamp(detail, -lim, lim);
+        scene = max(c + gCompB.y * detail, 0.0);
+    } else {
+        // Hardware bilinear (also exact texel passthrough when target == source).
+        scene = gPost0.SampleLevel(gSampClamp, uv, 0).rgb;
+    }
+    float4 fireRGBA = gPost1.SampleLevel(gSampClamp, uv, 0);
+    float3 fire = fireRGBA.rgb;
+    float3 bT = gPost2.SampleLevel(gSampClamp, uv, 0).rgb;
+    float3 bW = gPost3.SampleLevel(gSampClamp, uv, 0).rgb;
+    float smokeOcc = (gSmoke.w > 0.5) ? saturate(fireRGBA.a) : 0.0;
+    float trim = gPost4.SampleLevel(gSampClamp, float2(0.5, 0.5), 0);
+    if (gLegacyMap1.w > 0.5) trim = gLegacyMap1.z;
+    fire *= trim;
+    bT *= trim;
+    bW *= trim;
+
+    float3 c = scene * (1.0 - smokeOcc) + fire + bT * gFireB.y + bW * gFireB.z;
+    c = max(c, 0.0) * max(gParams.z, 0.01);
+
+    // Highlight rolloff + ACES-like filmic tone map + gamma + vignette:
+    // identical to CompositePS.
+    float3 over = max(c - 1.30, 0.0);
+    c = min(c, 1.30) + over / (1.0 + over * (1.0 / 0.20));
+    c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+    c = pow(saturate(c), 1.0 / 2.2);
     float2 q = (uv - 0.5) * 2.0;
     float vig = 1.0 - 0.24 * saturate((q.x * q.x + q.y * q.y) * 0.55);
     c *= vig;

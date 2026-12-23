@@ -8,19 +8,20 @@ about honest PASS/FAIL, independent visual review, and evidence.
 
 ## 1. Quick matrix
 
-| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.2 result |
+| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.3 result |
 |---|---|---|---|---|
 | Clean build | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean` | No (compile only) | No | Game exe + native selftest exe |
 | Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **98 pass / 0 fail** (about 14 s) |
-| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,635,140 payload bytes, deterministic pack SHA-256 |
-| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **46 / 46** reference pass (about 152 s, launched with `--lang ru`); point-select, burn, refuel, rekindle, R refill, cold restart, two R-recovery retries |
+| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,644,724 payload bytes, pack SHA-256 `8278d955…`; inventory 52/54 with two intentional shaders |
+| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **46 / 46** named checks on the merged v0.3 exe, launched with `--lang ru`; point-select, burn, refuel, rekindle, R refill, cold restart; see `reports/stage12-final/` for timing and retry notes |
 | Shell contract | `<python with Pillow> tests\shell_contract.py --exe bin\Firelight.exe --out reports\shell-contract` | Hardware recommended | **Yes** | **46 / 46** on the final exe; splash early/cleanup, default borderless fullscreen, F11/Alt+Enter toggles, `--windowed`, `--no-splash`, error paths |
-| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | Not rerun for merged v0.2; prior-version reference only |
+| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | Not rerun for merged v0.3; prior-version reference only |
 | i18n E2E (`tests/i18n_e2e.py`, Pillow) | `<python-with-Pillow> tests\i18n_e2e.py --exe bin\Firelight.exe --out reports\i18n` | Hardware recommended | **Yes** for splash/hover; offscreen lang/captures headless | language selection contract, paired RU/EN captures, RU/EN splash PrintWindow previews, paired hover F12 |
-| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Real v0.2 floor frames in both UI languages; example hashes below |
+| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Native v0.3 1600×900 cinder/facade frames; v0.1 hashes below are historical |
 
-The reference numbers describe the merged v0.2 build used for verification
-on the RTX 3060 test host. If you change the source or thresholds, rerun and
+The reference numbers describe the merged v0.3 build used for verification
+on the RTX 3060 test host; this run's exe hash, counts and logs are in
+`reports/stage12-final/`. If you change the source or thresholds, rerun and
 update the docs/PR with **your** measured result; do not copy these numbers as
 if they were your run.
 
@@ -36,7 +37,7 @@ Useful switches: `-Clean` (remove `obj/` first), `-NoTests` (skip native test
 exe), `-TestsOnly` (skip game exe/pack). The normal verification command is the
 full clean build with no switches besides `-Clean`.
 
-The built v0.2 game exe is ~96.8 MB; the selftest exe is ~1.53 MB. The build
+The built v0.3 game exe is ~96.9 MB; the selftest exe is ~1.57 MB. The build
 removes the large intermediate resource objects after linking. MSVC GUI-subsystem
 process invocation from PowerShell does not always wait; for capture commands
 use the `cmd /c start "" /wait /b ...` form shown below, or run the console test
@@ -201,7 +202,7 @@ This sets `FIRELIGHT_FORCE_WARP=1`, uses `--windowed 800x450` and the
 slow-software wait/tolerance profile, and stops after the first burnout and
 reset. It deliberately does not run the full 46-check refuel/rekindle suite
 because software rendering is too slow for those wall-clock windows. Expect it
-to take minutes. It was **not rerun** for the merged v0.2 build; earlier
+to take minutes. It was **not rerun** for the merged v0.3 build; earlier
 versions passed their reduced WARP smoke. Do not infer general hardware speed
 or 60 fps from it. For WARP deterministic captures, pass `--software-render`
 (or the environment switch) and expect long render times.
@@ -233,9 +234,10 @@ Get-FileHash .\qa-output\burning-304.png -Algorithm SHA256
 
 The v0.1 reference hardware build produced PNG SHA-256
 `3b708f2aae546b932105abce82b680a90f47e38f6c2e591b84f9dec7d0428fea` for this
-exact command (2,345,699 bytes). **v0.2 legitimately produces different PNGs**
-because each log now follows its own mass-sized burn progress and the HUD
-caption changed; capture fresh hashes from your build. The table below is the
+exact command (2,345,699 bytes). **v0.2 and v0.3 legitimately produce different
+PNGs** because each log follows its own mass-sized burn progress, and v0.3
+also changes the cinder/facade shaders and the deterministic pile evolution;
+capture fresh hashes from your build. The table below is the historical
 v0.1 reference set only:
 
 | Name | State / `--burn-time` | Reference PNG SHA-256 |
@@ -316,8 +318,13 @@ empty folder, create a separate empty working directory, optionally set
 `FIRELIGHT_CACHE_ROOT` to a test-owned path, run `--diagnose --log <outside>`
 and a deterministic capture from that empty cwd, and confirm (a) exit 0/log
 lines, (b) the exe folder contains only `Firelight.exe` afterwards, (c) the PNG
-is produced, and (d) cache files are verified under the cache root. The v0.1 reference run verified 54 files/94,614,439 bytes (v0.2 after comment-only shader cleanup: 94,635,140) and `cacheState=fresh`
-then reuse in an independent isolated copy. `--software-render` gives a
+is produced, and (d) cache files are verified under the cache root. Historical
+v0.1 verified 54 files/94,614,439 bytes; v0.2 after comment-only shader cleanup
+verified 94,635,140; **v0.3 verified 54 files / 94,644,724 payload bytes**, pack
+SHA-256 `8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`,
+with `cacheState=fresh` then reuse in an independent cache. The merged v0.3
+`--diagnose` showed PASS, exit 0, `files=54 payloadBytes=94644724` and the
+same pack SHA. `--software-render` gives a
 reproducible compatibility run; it changes presentation only.
 
 **Physics is CPU-only.** No GPU-compute runtime or driver is required, used, or
@@ -341,7 +348,8 @@ topmost on the primary monitor during startup, paints non-zero pixels, reports
 real progress milestones and closes before the game window appears. The
 default game window is `WS_POPUP` on `rcMonitor` with no caption/thickframe and
 not topmost; the same run records `foreground_at_ready`, requires
-`GetForegroundWindow() == game hwnd` with the title `Firelight v0.2 | …`, and
+`GetForegroundWindow() == game hwnd` with the title `Firelight v0.3 | …` (the
+active shell observer and live driver expect the v0.3 prefix; the window class is `FirelightV03Game`), and
 checks the `focus: … foreground=1` + `display: shown … foreground=1` log lines.
 (When the suite itself is launched unattended by a background agent whose GUI
 holds the foreground, the OS may refuse the grant; the check then requires the
@@ -382,6 +390,51 @@ primary language is Russian or any `GetUserPreferredUILanguages` tag has
 primary subtag `ru`; all other languages select English. Developer logs,
 `--help` and CLI errors stay English; the live window title stays ASCII.
 
+## 6c. Adaptive high-resolution rendering and coal/cinder captures
+
+`--render-scale fixed:F` (F 0.25..1.0) renders the 3D passes at F and runs the
+new native-output scaled composite even on a deterministic `--capture`;
+`--render-sharpen 0..1` sets its scene unsharp strength (default 0.30; 0 is
+bare hardware bilinear). `--render-scale dynamic[:MIN[:MAX]]` forces the
+GPU-work controller for live testing (ignored/logged for captures);
+`--render-scale native` is the same as `fixed:1.0`. With no flag, a live
+surface below 2560×1440 stays native and only at/above it does the adaptive
+controller run. Captures and F12 are native by default. A plain capture cannot
+prove the live policy; use profile logs (`FIRELIGHT_PROFILE=1`) or the real
+fullscreen driver:
+
+```powershell
+py -3.12 tests\perf_drive.py --exe bin\Firelight.exe --fullscreen --screen-captures --outdir ..\..\reports\stage12-final\adaptive-4k --logdir ..\..\reports\stage12-final\adaptive-4k\logs
+```
+
+That driver needs a real 3840×2160 primary display and visible desktop,
+launches Firelight's default borderless fullscreen, drives real Win32 input
+through gathering → burning → burnout, and records the executable's
+`profile-live` FPS/GPU lines, render-scale changes and nvidia-smi samples.
+The v0.3 merged run is recorded in `reports/stage12-final/adaptive-4k/` and
+summarised in its report. `tools/perf_scale_summary.py` parses per-phase
+windows, `tools/upscale_metrics.py` computes scaled-vs-native PSNR/MAE/SSIM
+and gradient/Laplacian ratios, and `tools/inspect_crop.py` builds 1:1 detail
+crops. Treat the merged fullscreen run as one RTX 3060 / 60 Hz host profile,
+not a cross-GPU guarantee. The branch reports
+`reports/stage12-4k/STAGE12-4K-REPORT.md` and
+`reports/stage12-coals/README.md` hold the original measured designs and
+quality tradeoffs; the merged files combine both source changes.
+
+For the calmer ash/cinder look, deterministic 1600×900 captures with
+`--seed 7` and no burn acceleration are the quickest regression set:
+
+`--state ready` (no burn time), `--state burning --burn-time 300|480|600`,
+`--state refuel --burn-time 620`, `--state rekindle --burn-time 630`,
+`--state burned --burn-time 950`; add `--width 1600 --height 900 --seed 7
+--capture <png> --log <log>` for each offscreen frame. The full commands,
+hashes and pixel checks are in `reports/stage12-final/CAPTURES.md`.
+
+This is author/integration self-check evidence, not independent Visual QA.
+All cited frames must be opened and judged on their actual pixels; pixel
+clipping is checked in the report. WARP, other seeds/resolutions and a normal
+speed multi-minute 4K run are not covered by this quick set.
+
 ## 7. Evidence standards and common traps
 
 - **Wait for GUI processes.** PowerShell `& .\bin\Firelight.exe ...` may return
@@ -411,13 +464,19 @@ primary subtag `ru`; all other languages select English. Developer logs,
   present it as live fps. Use heartbeat/frame timing with stated settings for
   live claims; report warm-up, sample count, min/median/p95, vsync, GPU/driver.
 - **Visual review:** open every cited frame. Use contact sheets only to select;
-  inspect full-resolution captures for detail claims. Note that the HUD is
-  Russian in v0.2 and accelerated-test timers are not real wall time.
-- **Media provenance:** hero.gif is encoded from 12 real F12 frames from the
-  v0.1 reference live run via `tools/make_gif.py` (Pillow); the checked-in screenshots are
-  byte-for-byte copies of the v0.1 reference captures. Keep the source frames,
-  tool command, source exe/pack hash, and state with any PR GIF. Never substitute
-  a mockup or AI image.
+  inspect full-resolution captures for detail claims. Note that the HUD follows
+  the selected English/Russian language in v0.3 and accelerated-test timers are
+  not real wall time.
+- **Media provenance (v0.3 release):** `media/hero.gif` is encoded from 12
+  real consecutive fixed-step v0.3 `--capture burning` frames from the final
+  exe (1600×900 seed7 hardware, no burn acceleration), cropped to the firebox
+  and resized to 960×540 via `reports/stage12-final/encode_hero_v03.py`;
+  `media/screenshots/` are byte-for-byte copies of the seven final-exe release
+  captures. Exact commands, hashes, steps and metrics are in
+  `reports/stage12-final/HERO.md` and `CAPTURES-RELEASE.md`. The previous
+  v0.1-era hero/screenshots are historical evidence, not the bundled media.
+  Keep raw source frames, command, exe/pack hash and state with any PR GIF.
+  Never substitute a mockup or AI image.
 
 ## 8. Optional GitHub Actions workflow
 

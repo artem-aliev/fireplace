@@ -1,4 +1,4 @@
-// Firelight 3D -- true 3D rigid-body firewood simulation.
+﻿// Firelight 3D -- true 3D rigid-body firewood simulation.
 //
 // Backend: JoltPhysics 5.3.0 (MIT), convex-hull rigid bodies inscribed in
 // tapered cylinders (20 facets per end ring), linear-cast continuous collision
@@ -89,9 +89,18 @@ struct LogPose {
 // [burn geometry] One deterministic burn-deformation state, shared by the
 // Jolt hull rebuild and the renderer (which reads LogPose::axialScale /
 // radialScale).  `consumed` is the per-log normalized burn progress 0..1.
-// Continuous reference curve (k = t^0.85): axial = 1 - 0.58 k, radial = 1 - 0.70 k
-//   t=0.25 -> axial 0.84, radial 0.80     t=0.50 -> 0.71 / 0.65
-//   t=0.75 -> 0.56 / 0.48                 t=1.00 -> 0.42 / 0.30 (low coal lump)
+// Continuous reference curve (k = t^0.85): axial = 1 - 0.58 k,
+// radial = 1 - 0.70 k + 0.26 k^2
+//   t=0.25 (k=.308) -> axial 0.821, radial 0.809   t=0.50 (k=.554) -> 0.679 / 0.692
+//   t=0.75 (k=.783) -> 0.546 / 0.611               t=1.00 -> 0.420 / 0.560 (fat cinder)
+// [coals] The axial shrink is unchanged from v0.2 and the early radial shrink
+// (0.70 k) is unchanged too, so the validated early/mid burn contacts are kept.
+// Only the late term is new: +0.26 k^2 returns some of the radial loss late in
+// the burn (terminal radialScale 0.56 instead of 0.30).  The consumed wedge is
+// no longer a thin flat sliver: terminal hull volume is 0.42 * 0.56^2 = 0.1316
+// of pristine (was 0.0378, 3.48x).  Jolt rebuilds the hull from the SAME scaled
+// mesh vertices, mass/inertia follow the remaining hull exactly as before, and
+// there is no separate renderer-only curve.
 //
 // [jitter audit] The game never applies that continuous curve every frame.
 // Rebuilding a Jolt hull invalidates its contact cache, changes the mass and
@@ -99,7 +108,7 @@ struct LogPose {
 // every ~3 s (or every few fixed steps at 24x burn speed) keeps the whole pile
 // in a permanent wake/settle cycle: the "micro tremble".  Instead burn
 // deformation is STAGED: the curve is quantised into kBurnStageCount equal
-// steps (radial step 0.70/N, axial step 0.58/N), the applied collider+visual
+// steps (radial step kBurnRadialShrink/N, axial step kBurnAxialShrink/N), the applied collider+visual
 // shape is HELD constant between stage thresholds (tens of seconds of real
 // time at the production 600 s burn), and the next stage is applied with one
 // rebuild only when the body is asleep (or when a continuously moving body has
@@ -112,12 +121,19 @@ struct BurnDeform {
 };
 
 // [jitter audit] Number of discrete burn-collapse stages (0 = pristine ...
-// kBurnStageCount = fully consumed coal lump).  Stage k has
-//   axialScale  = 1 - 0.58 * k / N
-//   radialScale = 1 - 0.70 * k / N
-// i.e. every stage moves both applied scales by the same small amount
-// (2.9 % axial, 3.5 % radial for N = 20).
+// kBurnStageCount = fully consumed coal lump).  With f = k / N, stage k has
+//   axialScale  = 1 - kBurnAxialShrink * f
+//   radialScale = 1 - kBurnRadialShrink * f + kBurnRadialRecover * f^2
+// i.e. the applied shape is the continuous curve sampled at f; it is strictly
+// decreasing stage to stage (axial -0.58/N, radial -(0.70 - 2*0.26 f)/N).
 inline constexpr int kBurnStageCount = 20;
+// [stage12-coals] Single source of truth for the burn shrink curve.  Both the
+// continuous reference (burnDeformFor) and the discrete applied stages
+// (burnDeformForStage) read these; VSMain consumes the resulting effective
+// bodyDims, so the drawn mesh and the Jolt hull cannot diverge.
+inline constexpr float kBurnAxialShrink = 0.58f;
+inline constexpr float kBurnRadialShrink = 0.70f;   // early curve unchanged (v0.2)
+inline constexpr float kBurnRadialRecover = 0.26f; // +0.26 f^2 -> terminal radialScale 0.56 (stage 12)
 // A body that never sleeps (rolling, sliding, falling) is not reshaped more
 // often than this many stages behind the requested burn; asleep bodies are
 // always brought to the requested stage at the next step boundary.

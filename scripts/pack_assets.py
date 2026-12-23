@@ -49,17 +49,20 @@ EXPECTED_INVENTORY_PAYLOAD_BYTES = 94635140
 # hud_overlay.hlsl are covered by the inventory hashes.  v0.2 changes shader
 # comments only except env_render.hlsl, which carries the v0.2 floor/ash/bay
 # environment pass (functional).
-EXPECTED_SNAPSHOT_PAYLOAD_BYTES = 94635140
+# [stage12-4k] +4836 B: firelight_render.hlsl carries the hi-res adaptive
+# composite entry points (CompositeTrimPS / CompositeScalePS); all other
+# runtime files are unchanged from v0.2.
+EXPECTED_SNAPSHOT_PAYLOAD_BYTES = 94644724
 EXPECTED_GROUPS = {"shaders": 6, "splitwood_assets": 17, "root_log_assets": 31}
 # The four feature-modified runtime HLSL files are pinned by exact size and
 # SHA-256.  Every other runtime file must be byte-identical to
 # artifacts/runtime-bundle.json (which now carries the v0.2 comment-stripped
 # shader hashes for all six HLSL files).
 EXPECTED_MODIFIED = {
-    "src/firelight_render.hlsl": (68965, "178d17dce5e8f4dddf771fd83f0eb82cfc75eaea312c714c91c4d31dd3752426"),
+    "src/firelight_render.hlsl": (78249, "4941e6371c4b93857167b6e5caea4b64d79ffcb5dcabfcbf2b25d3c5c5db37ad"),
     "src/log_burn_char.hlsl": (32694, "16db3a07ebfdfb810d97f74284c8204f2506c23309d70b9a823524ec72a2b881"),
     "src/contact_fire.hlsl": (18460, "fda7aead815609204138d8ee92be2ed886222b46d7619f0431997a0fbf1c7b7e"),
-    "src/env_render.hlsl": (70406, "c20c1c93b20230084fbd8eee95ab826d31a4feeb0768e14d6d8673e582b701fe"),
+    "src/env_render.hlsl": (70706, "2d3c9f2b07f941232844f4f1539ddd53ffc5eb888c28e074e4ac364c2a018781"),
 }
 ALLOWED_SNAPSHOT_DIFF = set(EXPECTED_MODIFIED)
 STAGE6_EXE_PREFIX = "experiments/stage6-final/"

@@ -363,8 +363,13 @@ def scenario_headless(exe: Path, out: Path, checks: Checks, cache_root: Path) ->
     r = subprocess.run([str(exe), "--diagnose", "--log", str(log)], env=env, timeout=30, capture_output=True)
     txt = read_log(log)
     checks.check("headless_diagnose_exit_0", r.returncode == 0, r.returncode)
+    # [stage12-final/v0.3] intentional runtime-shader edits: firelight_render.hlsl
+    # carries both the adaptive composite entry points and the cinder shading;
+    # env_render.hlsl carries the calmer facade. New deterministic pack hash and
+    # payload 94644724 B (was 94635140 B in v0.2). Inventory still verifies 52/54.
     checks.check("headless_diagnose_pass_and_pack_hash",
-                 "diagnose: PASS" in txt and "7ee4778f3d55970d96b4ef4ae7acaa3a0860bfac4c9df0e500625e23ba6b5a08" in txt,
+                 "diagnose: PASS" in txt and "8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071" in txt
+                 and "files 94644724 bytes" in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("diagnose:")][-1:])
     checks.check("headless_diagnose_no_splash_window", "splash: shown" not in txt and "splash: creating window" not in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("splash:")][:2])
@@ -394,11 +399,13 @@ def scenario_capture(exe: Path, out: Path, checks: Checks, cache_root: Path) -> 
     checks.check("capture_exit_0", r.returncode == 0, r.returncode)
     checks.check("capture_no_splash_started", "splash: shown" not in txt and "splash: creating window" not in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("splash:")][:2])
-    # v0.2 reference hash: per-log mass-sized burn progress and the new HUD
-    # caption legitimately change the PNG relative to v0.1.  Refresh this pin
-    # deliberately if the renderer/shaders/theme change.
-    checks.check("capture_burning060_hash_matches_v02_reference",
-                 sha == "0e984828feb259ade88475e0d3b16baa58ab7afdb10c8562f5bfcee35c04c66a", sha)
+    # v0.3 release-build reference hash (1600x900, seed 7, hardware D3D11):
+    # thicker coals change the deterministic pile evolution, the cinder crust /
+    # calmer facade shaders change pixels relative to the v0.2 pin 0e984828…c66a,
+    # and the v0.3 HUD caption supersedes the pre-release 44CD5EFE… pin
+    # eff70776…a411e. Refresh this pin deliberately when renderer/HUD changes.
+    checks.check("capture_burning060_hash_matches_v03_reference",
+                 sha == "7b05fe62920239fdef715969aa47e6f5b1fe2ad50e66cf29f1d1ac09b00b0121", sha)
     return {"exit": r.returncode, "sha256": sha, "elapsed_s": round(time.perf_counter() - t0, 2),
             "log": str(log), "png": str(png)}
 

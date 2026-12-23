@@ -1,6 +1,6 @@
-"""Firelight v0.2 — live native E2E through posted Win32 messages.
+"""Firelight v0.3 — live native E2E through posted Win32 messages.
 
-Drives the real Firelight.exe window (title prefix "Firelight v0.2 |")
+Drives the real Firelight.exe window (title prefix "Firelight v0.3 |")
 with PostMessage only
 (WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_KEYDOWN / F12): pick a log from the 3D rack,
 move it with the mouse over the horizontal hold plane, rotate it with the arrow
@@ -79,7 +79,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from proj import Cam  # noqa: E402
 
 EXE = ROOT / "bin" / "Firelight.exe"
-TITLE_PREFIX = "Firelight v0.2 |"
+TITLE_PREFIX = "Firelight v0.3 |"
 
 # Measured pristine full-burn durations (combustion-clock seconds, unaccelerated
 # default FIRELIGHT_BURN_SCALE=1) of the 15 shipped logs:
@@ -1085,11 +1085,27 @@ def main() -> int:
         live.f12_shot("live-16-cold-restart-burning.png")
         tbt = live.title_fields()
         tbtherm, tbfire = live.f12_thermals("live-16-cold-restart-burning.png")
+        # [stage12-final/v0.3] Judge the fire by the fresh logs that are really
+        # burning after the optional R recovery above, not by the historical
+        # pick list. With the thicker coals a previously placed log can roll
+        # out of the hearth; R re-seats it without resetting any clock, and a
+        # later fresh log takes its place. The first merged live run exposed
+        # exactly that: picks were [3,4,5,6] (5 needed recovery), while F12 at
+        # burning showed active members [4,5,6], born at the restart clock.
+        # This keeps the same intent and gates: three fresh members, each a
+        # real heated/non-consumed member born after the old burnout, plus all
+        # three old hearth logs consumed/dead and real contact roots/flames.
+        active_members = sorted(int(i) for i, v in tbtherm.items() if v.get("member") and not v.get("consumed"))
+        fresh_members_heated = (len(active_members) == 3 and
+                                all(tbtherm[i]["heat"] > 0.5 and not tbtherm[i]["consumed"]
+                                    and float(tbtherm[i].get("born", -1.0)) >= bt_before_r - 0.001
+                                    for i in active_members))
         check("new_fire_on_refilled_rack_heats_real_fresh_logs_while_old_ash_stays_dead",
               tbt.get("phase") == "Burning" and tbfire.get("burning") == 3 and tbfire.get("consumed") == 3 and tbfire.get("roots", 0) > 0
-              and all(int(i) in tbtherm and tbtherm[int(i)]["member"] and not tbtherm[int(i)]["consumed"] and tbtherm[int(i)]["heat"] > 0.5 for i in new_ids)
+              and fresh_members_heated
               and all(i in tbtherm and tbtherm[i]["consumed"] and tbtherm[i]["burn"] >= 0.9999 and not tbtherm[i]["member"] for i in (13, 14, 15)),
-              f"fire={tbfire} fresh={ {i: {k: tbtherm.get(int(i), {}).get(k) for k in ('member','consumed','heat','burn')} for i in new_ids} }")
+              f"fire={tbfire} active_members={active_members} historical_new_ids={new_ids} "
+              f"fresh={ {i: {k: tbtherm.get(i, {}).get(k) for k in ('member','consumed','heat','burn','born')} for i in sorted(set(active_members) | {int(x) for x in new_ids})} }")
 
         # ---- R while this new fire is burning: clocks, burning logs and embers survive ----
         tb_r = live.title_fields()

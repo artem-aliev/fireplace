@@ -447,6 +447,10 @@ EnvSurf envBrick(float2 uv, float3 Ng, float3 T, float3 B, float soot, float dus
     float3 diff = envSrgbToLinear(gEnvBrickD.Sample(gSamp, uv).rgb);
     float3 c = diff * float3(0.94, 0.88, 0.84);
     float lum = dot(c, float3(0.2126, 0.7152, 0.0722));
+    // [coals] calm the fired-clay chroma a little: under the warm spill
+    // lights the saturated red albedo went neon orange.  15 % toward its own
+    // luminance keeps palettes/soot but lowers the saturation ceiling.
+    c = lerp(c, float3(lum, lum, lum) * float3(1.02, 0.985, 0.95), 0.15);
     // soot: dense black-brown deposit, keeps a hint of the brick grain
     float3 sootCol = lerp(c * 0.085, float3(lum, lum, lum) * float3(0.060, 0.056, 0.052), 0.55);
     c = lerp(c, sootCol, soot);
@@ -467,18 +471,18 @@ EnvSurf envBrick(float2 uv, float3 Ng, float3 T, float3 B, float soot, float dus
     float cavity = saturate((hAvg - hC) * 6.5);      // recessed mortar joint / chipped pit
     float crown  = saturate((hC - hAvg) * 3.0);      // proud, rounded brick face
     // fresh clay exposed on the worn arris of the opening (lighter than the fired face)
-    c = lerp(c, c * 1.17 + float3(0.010, 0.006, 0.003), edgeWear * 0.75);
-    c *= 1.0 + 0.06 * crown - 0.05 * cavity;
+    c = lerp(c, c * 1.17 + float3(0.010, 0.006, 0.003), edgeWear * 0.55);
+    c *= 1.0 + 0.045 * crown - 0.040 * cavity;
     s.albedo = c;
     float3 nm = gEnvBrickN.Sample(gSamp, uv).xyz * 2.0 - 1.0;
-    nm.xy *= 1.12 * (1.0 - 0.45 * dust);
-    float bump = 2.85 * relief * (1.0 - 0.32 * dust) * (1.0 - 0.50 * saturate(soot));
+    nm.xy *= 0.98 * (1.0 - 0.45 * dust);
+    float bump = 2.35 * relief * (1.0 - 0.32 * dust) * (1.0 - 0.50 * saturate(soot));
     float3 Nt = normalize(float3(nm.x - bump * hx, nm.y - bump * hy, max(nm.z, 0.05)));
     s.N = normalize(Ng * Nt.z + T * Nt.x + B * Nt.y);
     float rr = gEnvBrickR.Sample(gSamp, uv).r;
     s.rough = saturate(0.70 + 0.20 * rr + 0.08 * soot - 0.06 * dust + 0.08 * cavity - 0.05 * crown * relief);
     float aoT = gEnvBrickAO.Sample(gSamp, uv).r;
-    s.ao = saturate((0.52 + 0.48 * aoT) * extraAO * (1.0 - 0.58 * cavity) * (1.0 + 0.10 * crown));
+    s.ao = saturate((0.52 + 0.48 * aoT) * extraAO * (1.0 - 0.46 * cavity) * (1.0 + 0.075 * crown));
     s.emission = float3(0.0, 0.0, 0.0);
     s.region = 0;
     s.occDirect = 1.0;
@@ -827,7 +831,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             // [facade] rounded brick arris around the opening: expose fresh clay
             // and bend the shading normal toward the reveal inside a 24 mm band.
             float arris = 1.0 - smoothstep(0.0, 0.024, dOpen);
-            float edgeWear = arris * (0.45 + 0.55 * smoothstep(0.30, 0.70, evn(p.xy * 85.0 + 3.7)));
+            float edgeWear = arris * (0.35 + 0.45 * smoothstep(0.30, 0.70, evn(p.xy * 85.0 + 3.7)));
             s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, saturate(ao), 1.0, edgeWear);
             if (arris > 0.001) {
                 float cxn = clamp(p.x, -E_W, E_W);
@@ -836,14 +840,14 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
                 float el = length(ed2);
                 if (el > 1.0e-5) {
                     float2 ed = ed2 / el;
-                    s.N = normalize(s.N - (float3(1.0, 0.0, 0.0) * ed.x + float3(0.0, 1.0, 0.0) * ed.y) * (1.10 * pow(arris, 1.5)));
+                    s.N = normalize(s.N - (float3(1.0, 0.0, 0.0) * ed.x + float3(0.0, 1.0, 0.0) * ed.y) * (0.82 * pow(arris, 1.5)));
                 }
             }
             // large-scale smoke staining and damp/lichen mottle so the facade is not a clean grid
             float stain = efbm(p.xy * float2(3.6, 3.0) + float2(6.2, 1.4));
             s.albedo *= lerp(0.62, 1.04, smoothstep(0.28, 0.72, stain));
             s.region = 1;
-            bounceMask = 0.40 * exp(-dOpen / 0.075) + 0.10 * arris;   // warm lip glow around the opening
+            bounceMask = 0.30 * exp(-dOpen / 0.085) + 0.07 * arris;   // warm lip glow around the opening
         } else if (hit.kind == K_BACK) {
             float2 uv = float2(p.x / E_TILEU + 0.37, p.y / E_TILEV + 0.61);
             float sx = abs(p.x) / E_W;
@@ -939,9 +943,9 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             float detAsh = saturate(ashL / 0.13);
             float detSand = saturate(sandL / 0.318);
             // warm neutral mineral greys (dry wood ash is pale); the maps modulate
-            float3 powderPale = float3(0.500, 0.470, 0.420) * (0.72 + 0.30 * detSand + 0.15 * detAsh);
-            float3 powderMid  = float3(0.310, 0.285, 0.245) * (0.74 + 0.28 * detAsh + 0.12 * detSand);
-            float3 powderDark = float3(0.125, 0.114, 0.100) * (0.70 + 0.55 * detAsh);
+            float3 powderPale = float3(0.435, 0.412, 0.372) * (0.72 + 0.30 * detSand + 0.15 * detAsh);
+            float3 powderMid  = float3(0.275, 0.255, 0.222) * (0.74 + 0.28 * detAsh + 0.12 * detSand);
+            float3 powderDark = float3(0.112, 0.103, 0.092) * (0.70 + 0.55 * detAsh);
             float damp = smoothstep(0.34, 0.70, efbm(q * 3.7 + float2(5.1, 9.2)));
             float3 alb = lerp(powderMid, powderPale, pale);
             alb = lerp(alb, powderDark, damp * (1.0 - 0.62 * pale) * 0.62);
@@ -1012,7 +1016,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
 
             // embers: glowing fissures and hot cores (only with a fire budget);
             // late burn: embers sink under the growing pale ash and cool to deep red
-            float fi = saturate(fire) * (0.80 + 0.20 * maturity) * (1.0 - 0.50 * smoothstep(0.82, 1.0, maturity));
+            float fi = saturate(fire) * (0.80 + 0.20 * maturity) * (1.0 - 0.30 * smoothstep(0.82, 1.0, maturity));
             if (fi > 0.001) {
                 float2 qc = (q - float2(0.0, -0.075)) * float2(1.0, 1.15);
                 float core = exp(-dot(qc, qc) / (0.165 * 0.165));
@@ -1024,7 +1028,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
                 hot *= (1.0 - 0.72 * pale) * (1.0 - 0.40 * lumps);
                 float pulse = 0.80 + 0.20 * sin(time * 2.3 + q.x * 31.0 + q.y * 17.0) * sin(time * 1.1 + q.y * 41.0);
                 float3 emberCol = lerp(float3(1.0, 0.13, 0.015), float3(1.0, 0.42, 0.10), saturate(hot * 1.2 * (1.0 - 0.55 * maturity)));
-                s.emission = emberCol * hot * pulse * fi * 2.3 * eb;
+                s.emission = emberCol * hot * pulse * fi * 2.6 * eb;
             }
         } else if (hit.kind == K_HEARTH) {
             // ---- flat y = 0 floor: room flagstones everywhere except the firebox hearth ----
@@ -1168,7 +1172,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             // arrises and the stone mouldings readable light/shadow separation.
             float3 keyDir = normalize(float3(-0.50, 0.72, 0.50));
             float3 fillDir = normalize(float3(0.70, 0.15, 0.55));
-            lit += envLight(s.N, V, keyDir, float3(1.0, 0.86, 0.72) * 1.02, s.albedo, s.rough);
+            lit += envLight(s.N, V, keyDir, float3(0.96, 0.90, 0.82) * 1.00, s.albedo, s.rough);
             lit += envLight(s.N, V, fillDir, float3(0.50, 0.62, 0.90) * 0.11, s.albedo, s.rough);
             // soft floor bounce fills undersides and rounds off the soffit edges
             lit += envLight(s.N, V, normalize(float3(0.12, -0.42, 0.90)), float3(0.55, 0.36, 0.24) * 0.13, s.albedo, s.rough);
@@ -1181,12 +1185,12 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
                 float d3 = length(dp);
                 float vis = exp(-d3 / 0.15);
                 float3 Ls = normalize(float3(0.0, 0.20, 0.10) - p);
-                lit += envLight(s.N, V, Ls, float3(1.0, 0.25, 0.045) * (fire * flick * 0.30 * vis / (d3 * d3 + 0.040)), s.albedo, s.rough);
+                lit += envLight(s.N, V, Ls, float3(1.0, 0.33, 0.085) * (fire * flick * 0.24 * vis / (d3 * d3 + 0.040)), s.albedo, s.rough);
                 // [facade] broad, gentle warm wash from the opening across the
                 // front wall / mantel: lets the rounded masonry and stone mouldings
                 // pick up ember light without touching exposure or the fire itself.
                 float wideVis = exp(-d3 / 0.60);
-                lit += envLight(s.N, V, Ls, float3(1.0, 0.27, 0.055) * (fire * flick * 0.44 * wideVis / (d3 * d3 + 0.20)), s.albedo, s.rough);
+                lit += envLight(s.N, V, Ls, float3(1.0, 0.35, 0.10) * (fire * flick * 0.32 * wideVis / (d3 * d3 + 0.20)), s.albedo, s.rough);
             }
 #ifdef ENV_CONTACT_BOUNCE
             // [lighting] the same contact-rooted lights also warm the hearth, the
@@ -1205,14 +1209,14 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             // the open ash bed / firebox hearth is near the aperture and sees warm
             // room light; without this the dim blue fill turned dry grey powder
             // into a cold slate-like plane.
-            lit *= float3(1.16, 1.06, 0.93);
-            ambient *= float3(1.42, 1.29, 1.06);
+            lit *= float3(1.10, 1.03, 0.94);
+            ambient *= float3(1.34, 1.24, 1.06);
         }
         col = lit + s.albedo * ambient * s.ao;
         // open hearth surfaces sit under the arch and see much more of the room
         // than the deep vault does: a soft neutral aperture fill keeps dry ash
         // powder pale grey instead of the old blue-black slate.
-        col += s.albedo * float3(0.054, 0.049, 0.043) * ashLift * s.ao;
+        col += s.albedo * float3(0.040, 0.037, 0.034) * ashLift * s.ao;
         col += s.emission;
     }
 

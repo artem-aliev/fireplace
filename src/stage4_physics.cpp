@@ -1447,8 +1447,8 @@ BurnDeform World::burnDeformFor(float consumed) noexcept
     const float t = consumed >= 1.0f ? 1.0f : consumed;
     // Front-loaded concave ramp: already ~25 % of the curve at t = 0.2.
     const float k = std::pow(t, 0.85f);
-    d.axialScale = 1.0f - 0.58f * k;
-    d.radialScale = 1.0f - 0.70f * k;
+    d.axialScale = 1.0f - kBurnAxialShrink * k;
+    d.radialScale = 1.0f - kBurnRadialShrink * k + kBurnRadialRecover * k * k;
     return d;
 }
 
@@ -1473,8 +1473,8 @@ BurnDeform World::burnDeformForStage(int stage) noexcept
     const int s = stage < 0 ? 0 : (stage > kBurnStageCount ? kBurnStageCount : stage);
     const float f = static_cast<float>(s) / static_cast<float>(kBurnStageCount);
     BurnDeform d;
-    d.axialScale = 1.0f - 0.58f * f;
-    d.radialScale = 1.0f - 0.70f * f;
+    d.axialScale = 1.0f - kBurnAxialShrink * f;
+    d.radialScale = 1.0f - kBurnRadialShrink * f + kBurnRadialRecover * f * f;
     return d;
 }
 

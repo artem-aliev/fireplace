@@ -1180,7 +1180,13 @@ int main(int argc, char** argv) {
         }
         if (!(worstDimsErr < 3.0e-6f && worstEnvDelta < 0.0025f && memberCount[0] == 6 && memberCount[1] == 6 && memberCount[2] == 6 &&
               memberCount[4] >= 4 && memberCount[4] < memberCount[0] && survivorCount >= 4)) sessOk = false;
-        if (!(firstRadial < 0.92f && lastRadial < 0.45f && lastVolSum < 0.12f * firstVolSum)) sessOk = false;
+        // [stage12-coals] the late shrink retains radial bulk on purpose: radialScale is
+        // 1 - 0.70 f + 0.26 f^2 (terminal 0.56 instead of 0.30, terminal hull volume 0.1316
+        // of pristine instead of 0.0378).  The survivors' measured radial mean at 540 s is
+        // ~0.588 (was ~0.42) and their remaining volume share ~0.225 of the 60 s pile (was
+        // ~0.10).  Strict per-step/per-log shrinkage is still asserted above; only the
+        // curve-specific end-state bounds moved to the new intended envelope.
+        if (!(firstRadial < 0.92f && lastRadial < 0.60f && lastVolSum < 0.24f * firstVolSum)) sessOk = false;
         std::snprintf(buf, sizeof(buf), "ign=%d members@60/180/300/420/540=%d/%d/%d/%d/%d survivors=%d radialMean(survivors)@60=%.4f @540=%.4f volSumRatio540/60=%.4f worstEnvDelta=%.5f worstDimsErr=%.7f",
                       (int)bIgn, memberCount[0], memberCount[1], memberCount[2], memberCount[3], memberCount[4], survivorCount, firstRadial, lastRadial, lastVolSum / std::max(firstVolSum, 1.0e-9f), worstEnvDelta, worstDimsErr);
         check(sessOk, "live_burning_logs_shrink_per_log_and_survivors_keep_shrinking_collider_and_dims_together_until_their_own_ends", buf);
@@ -1197,13 +1203,13 @@ int main(int argc, char** argv) {
             float vol = 0.0f, mass = 0.0f; bw.logColliderMetrics((std::uint32_t)id, vol, mass);
             const Bounds3 ce = ColliderEnvelope(bw, (std::uint32_t)id), ve = LogVisualEnvelope(p);
             const float d = BoundsDelta(ce, ve);
-            const float wantRatio = 0.42f * 0.30f * 0.30f;     // axial * radial^2 of burnDeformFor(1)
+            const float wantRatio = 0.42f * 0.56f * 0.56f;     // [stage12-coals] axial * radial^2 of burnDeformFor(1)
             const float volRatio = vol / initVol[id];
             worstLumpDelta = std::max(worstLumpDelta, d);
             worstVolFrac = std::max(worstVolFrac, volRatio);
             worstMassRatio = std::max(worstMassRatio, std::fabs(mass / initMass[id] - wantRatio));
             const bool isLump = p.burnDeform >= 1.0f && std::fabs(p.axialScale - 0.42f) < 1.0e-5f &&
-                                std::fabs(p.radialScale - 0.30f) < 1.0e-5f &&
+                                std::fabs(p.radialScale - 0.56f) < 1.0e-5f &&
                                 std::fabs(volRatio - wantRatio) < 0.002f && d < 0.0025f &&
                                 BoundsDiag(ce) < 0.62f * BoundsDiag(initBounds[id]);
             if (isLump) ++lumpsOk;
@@ -1393,6 +1399,7 @@ int main(int argc, char** argv) {
             prevRev[id] = jw.logShapeRevision(uid);
         }
         long long jSteps = 0, jRebuilds = 0, jBursts = 0, jAwakeFuel = 0, jAsleepFuel = 0, jStepsWithAnyAwake = 0;
+        long long impulseDbg = 0;   // [stage12-coals] diagnostic: report the largest step impulses
         long long jAsleepNoContacts = 0, jAsleepStaleStage = 0, jUnattributedWakes = 0, jAwakeAwayFromRebuild = 0;
         long long jMultiRebuildSteps = 0, jMultiWakeSteps = 0; int jMaxRebuildsInStep = 0, jMaxWakesInStep = 0;
         double jPathMm = 0.0, jMaxAwakeStepMm = 0.0, jMaxAwakeStepDeg = 0.0;
@@ -1436,6 +1443,7 @@ int main(int argc, char** argv) {
                         if (jw.logBurnStage(uid) < firelight::world::World::burnStageFor(want)) ++jAsleepStaleStage;
                     } else {
                         ++fuelAwake; ++jAwakeFuel;
+                        if ((dmm > 7.5 || ddeg > 40.0) && impulseDbg < 24) { ++impulseDbg; std::fprintf(stderr, "IMPULSE step=%lld bt=%.3f id=%d dmm=%.3f ddeg=%.3f stage=%d burn=%.4f rebuildStep=%d\n", jSteps, j.BurnTime(), id, dmm, ddeg, (int)jw.logBurnStage(uid), tb.burn, (int)rebuildStep); }
                         jPathMm += dmm; jMaxAwakeStepMm = std::max(jMaxAwakeStepMm, dmm);
                         jMaxAwakeStepDeg = std::max(jMaxAwakeStepDeg, ddeg);
                         if (dSince > 120) ++jAwakeAwayFromRebuild;

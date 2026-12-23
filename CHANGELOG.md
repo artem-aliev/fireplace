@@ -4,6 +4,138 @@ All notable changes to Firelight are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases use
 [Semantic Versioning](https://semver.org/) once the prototype matures.
 
+## [0.3] — 2026-12-24
+
+The v0.3 release integrates two independent additions on top of v0.2, without a
+new renderer or physics backend: **adaptive high-resolution rendering** and
+**thicker late coals with a calmer hot-shot facade**. The runtime pack is still
+54 files, now **94,644,724 payload bytes** (+5,835 header/table bytes; archive
+94,650,559 bytes), pack SHA-256
+`8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`.
+Only two shaders differ from the v0.2 inventory: `firelight_render.hlsl`
+(78,249 B) and `env_render.hlsl` (70,706 B).
+
+### Added
+
+- **Adaptive high-resolution rendering for live 4K.** On live surfaces of at
+  least 2560×1440 pixels the 3D passes render into a reduced internal target
+  (depth, HDR scene/fire, bloom chain, viewports and `data.res` all follow it).
+  A native-resolution `CompositeScalePS` resamples with hardware bilinear
+  filtering, applies a bounded 5-tap unsharp mask on the scene only and reuses
+  the same trim/highlight rolloff/tone map/vignette as the native composite;
+  `CompositeTrimPS` evaluates the 20×11 emission trim once into a 1×1 R32_FLOAT
+  target. HUD and output stay native. The original `CompositePS` path is
+  untouched and remains the default for deterministic captures/F12 and surfaces
+  below the threshold, including 1440×810 and 1920×1080.
+- **GPU-work scale controller and explicit test hooks.** `--render-scale
+  fixed:F | dynamic[:MIN[:MAX]] | native`, `--render-sharpen F` (default 0.30;
+  0 is pure bilinear). The controller evaluates in 0.5 s chunks, uses GPU work
+  (total minus the composite interval) against a 12.5 ms target, starts at
+  0.500 on 4K (0.85 on smaller forced-dynamic surfaces), may drop to the 0.25
+  floor with a proportional reduction, and raises only slowly after six
+  consecutive below-10 ms evaluations with a 4 s lockout. Every resize or
+  fullscreen toggle re-evaluates the policy; `fixed:F` is the deterministic
+  capture hook into the scaled composite, `dynamic` is live only.
+- **Thicker, stubbier late coals.** The shared burn deformation in
+  `stage4_physics.h/.cpp` keeps the axial curve `1 − 0.58k` and early radial
+  curve `1 − 0.70k`, and adds a late `+0.26k²` recovery, `k = t^0.85`. Terminal
+  axial×radial is 0.42×0.56 (was 0.42×0.30); terminal hull volume is ~3.48×
+  larger, 0.1316 of pristine (was 0.0378). Jolt rebuilds its convex hull from
+  the same scaled vertices and recomputes mass/inertia; this is not a
+  renderer-only deformation. The morph stays affine: the blocks are thicker
+  and shorter but not rounded or remeshed.
+- **Ash-crusted cinder shading.** In `firelight_render.hlsl` the late-burn
+  piece mix now uses isotropic cinder fields, two-octave crust plates with
+  bump-driven normal relief, fly-ash powder strongest on cooling crust,
+  mineral speckles and glowing windows/veins between plates. The old late wood
+  grain and fibre-aligned char relief fade out. Emission multiplier
+  0.66→0.80 and `pieceHot` floor 0.20→0.26 stay in the orange palette; a
+  just-landed log resting on hot terminal embers gets a contact-only
+  `+0.22·emberSeat·freshSeat` char blush.
+- **Calmer facade and warmer ember pool.** `env_render.hlsl` desaturates
+  `envBrick` by 15%, reduces bump 2.85→2.35, normal-map xy 1.12→0.98, crown/
+  cavity contrast and AO, arris wear and opening roll, and tones down the
+  exterior key and warm spills; the ash palette is darker/less cream and
+  embers keep more glow at maturity. `final_renderer.cpp` makes the bounce
+  lights less saturated and the ember-bed flux broader/stronger
+  (`FB_EMBER_FLUX` 0.052→0.140, position y 0.078→0.092, radius 0.060→0.085).
+  Flux is otherwise unchanged. The adaptive renderer state, retargeting and
+  composite plumbing from the first feature are preserved alongside these
+  colour changes.
+
+### Changed
+
+- **Native pins and tests for the coal curve.** `tests/session_selftest.cpp`
+  updates the late-burn endpoint bounds and terminal pins to what the thicker
+  curve now measures (terminal 0.42×0.56, volume 0.1317; volume fractions
+  0.5464/0.3275/0.2179/0.1456/0.1316 at t=0.25/0.50/0.75/0.95/1.00;
+  collider/render envelope delta ≤0.0007 m). Jitter, wake, support and staged
+  rebuild gates are not loosened. Check count stays **98**.
+- **Packer and contract pins.** `scripts/pack_assets.py` pins the merged shader
+  bytes; `tests/shell_contract.py` expects diagnose PASS with the v0.3 pack
+  hash/payload and pins the merged 1600×900 seed-7 hardware capture. The
+  inventory remains the v0.2 baseline with 52/54 matching files and two
+  intentional diffs. `tests/live_e2e.py` checks the post-rekindle heated fresh
+  members by actual F12 membership and birth clock rather than historical pick
+  IDs, which can go stale after the test's own R recovery re-seats a log that
+  rolled out of the hearth; the heating/old-ash assertions and physics gates
+  are unchanged. `tests/perf_drive.py` and the upscale
+  measurement tools/inspection helpers are included for reproducing the 4K
+  evidence.
+- **v0.3 runtime branding (release polish).** `src/final_game.cpp` now creates
+  window class `FirelightV03Game` with title prefix `Firelight v0.3 |`, and
+  `--help` says `(v0.3: portable single-file build…)`; `src/final_hud.cpp`
+  renders `v0.3  ·  REALISTIC FIREPLACE`. `tests/live_e2e.py` expects the new
+  title prefix and `tools/shell_probe.py` classifies the game window with the
+  new prefix. The runtime pack is byte-identical to the earlier merged build
+  (same SHA/payload), but the rebuilt exe is a distinct binary before/after
+  branding. `tests/shell_contract.py` now also pins the final v0.3-branded
+  `burning-060` capture (`7b05fe62…00121`, 2,417,877 B). See `RELEASE.md` for
+  the final exe hash and exact-exe tests.
+- **Bundled documentation media refreshed from real v0.3 output.**
+  `media/screenshots/` now contains seven unretouched 1600×900 seed-7
+  captures from the final v0.3 exe: `01-ready`, `02-burning-300`,
+  `03-burning-480`, `04-burning-600`, `05-refuel-620`, `06-rekindle-630`,
+  `07-burned-950`. Old v0.1 screenshots are removed. Relative to the earlier
+  merged captures every pixel is identical except a 5×9 px, 31-pixel version
+  digit in the HUD caption. `media/hero.gif` is replaced with a new 12-frame,
+  1-second, 12 fps loop at 960×540 built only from 12 real consecutive
+  deterministic burning frames (5 fixed steps apart) from the final v0.3 exe,
+  cropped to the firebox; it shows the v0.3 facade/cinders rather than old
+  v0.1-era footage. Provenance/hashes: `reports/stage12-final/HERO.md` and
+  `CAPTURES-RELEASE.md`. These remain author-side media checks, not
+  independent Visual QA.
+
+### Known limits
+
+- **Adaptive 4K is softer, not native.** In the branch's measured RTX 3060 run
+  at 3840×2160, Gathering held 60.0 fps at scale 0.500, Burning settled at
+  scale 0.310 (1192×670 internal, about 3.2× upscale) and averaged 59.76 fps
+  across 17 two-second windows (min 56.1). The first post-launch window was a
+  warm-up hitch (13.9 fps) and ignition had real dips (ReadyToIgnite min
+  51.3 fps); steady ~60 is not a locked-60 guarantee. Against native 4K:
+  scale 0.5 PSNR 34.49 dB / SSIM 0.934 / gradient-energy ratio 0.79; scale
+  0.3 PSNR 31.81 dB / SSIM 0.875 / gradient-energy ratio 0.65. Fine grain and
+  char detail are visibly softer. All 4K profiles used the test-only
+  `FIRELIGHT_BURN_SCALE=24`; WARP and normal-speed multi-minute 4K were not
+  tested. The controller is enabled by surface size, not by GPU model.
+  **Merged-build quick hardware profile:** on the same RTX 3060 at real
+  fullscreen 3840×2160 the merged exe still auto-switched
+  0.500→0.471→0.341→0.318 (1222×688 internal), Gathering 9 windows mean
+  60.0 fps, Burning 17 windows mean 59.82 fps min 57.4 (first window) at
+  0.318, BurnedOut 4 windows mean 60.0; warm-up 17.5 fps and ReadyToIgnite
+  52.0 fps remain sub-60. See `reports/stage12-final/adaptive-4k-summary.json`.
+- **Coal shape is a thicker affine wedge, not a rounded/remeshed cinder.**
+  Physics-coupled bulk changes the deterministic pile pose, so before/after
+  captures at the same clock are not pixel-aligned. Shading/ash carry much of
+  the cinder read; no new colliders or vertex remesh were added.
+- **Evidence is one RTX 3060 / driver 610.88 host.** 1440×810 live stays
+  native; the merged build's own test/capture results live in
+  `reports/stage12-final/`. WARP smoke and i18n E2E were not rerun for this
+  release. The localisation catalogue and selection logic are unchanged, but
+  the visible brand caption and title now say v0.3, so the dedicated v0.2 i18n
+  pixel evidence is historical and was not promoted to a v0.3 pass.
+
 ## [0.2] — 2026-12-23
 
 The v0.2 release adds the shell, gameplay, mass-sized burn timing, localisation and

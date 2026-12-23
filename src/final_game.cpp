@@ -247,6 +247,13 @@ struct Options {
     fs::path logPath;
     bool help = false;
     bool uncapped = false;   // [perf] live only: Present(0[, ALLOW_TEARING]) instead of vsync
+    // [hi-res adaptive rendering] --render-scale fixed:F | dynamic[:MIN[:MAX]] | native.
+    bool renderScaleSet = false;
+    bool renderScaleDynamic = false;
+    float renderScale = 1.0f;
+    float renderScaleMin = 0.25f;
+    float renderScaleMax = 1.0f;
+    float renderSharpen = 0.30f;   // light unsharp strength when upscaling (0 = bilinear)
     bool diagnose = false;   // [portable] report assets/backends to --log/stdout and exit (no D3D init)
     bool forceWarp = false;  // [portable] --software-render: use the D3D11 WARP software rasterizer
     fs::path jitterAuditPath; // [jitter audit] --jitter-audit <csv>: deterministic per-step sleep/motion audit (no D3D)
@@ -278,6 +285,37 @@ bool ParseFloatW(const wchar_t* t, float& out) {
     double v = std::wcstod(t, &end);
     if (!end || *end != L'\0' || !std::isfinite(v)) return false;
     out = (float)v; return true;
+}
+
+// [hi-res adaptive rendering] Interactive high-resolution surfaces may render
+// the 3D scene into a smaller internal target that is upscaled to native
+// output (HUD stays native, deterministic captures stay native).  Only
+// surfaces at or above 2560x1440 pixels take part in the automatic policy;
+// 1440x810 and smaller stay full native.  The controller budgets GPU frame
+// time under a 60 Hz vblank (16.67 ms): it lowers the scale when a 0.5 s GPU
+// average exceeds the down threshold, and raises it only after several
+// consecutive 0.5 s evaluations with clear headroom, a 60 fps observation and
+// a lockout period (hysteresis).  See EvaluateAdaptive() in TickLive.
+constexpr double kHiResAutoMinPixels = 2560.0 * 1440.0;
+// The safety floor is 0.25: the ignition/peak-fire spike measured 16-18 ms
+// GPU at a 0.30 floor on the RTX 3060, so 0.25 is needed to keep those
+// transient 1 s chunks under the 16.67 ms vblank.  In steady Burning the
+// controller climbs back toward ~0.30 (see EvaluateAdaptive).
+constexpr float kHiResDefaultFloor = 0.25f;
+constexpr float kHiResDefaultCeil = 1.0f;
+constexpr float kHiResTargetGpuMs = 12.5f;
+constexpr float kHiResDownGpuMs = 14.0f;
+constexpr float kHiResUpGpuMs = 10.0f;
+constexpr int kHiResUpEvals = 6;          // 6 x 0.5 s evaluations = 3 s of continuous headroom
+constexpr double kHiResUpLockoutSec = 4.0;
+constexpr double kHiResEvalPeriodSec = 0.5;
+constexpr double kHiResWarmupSec = 3.0;
+
+bool HiResAutoEligible(int w, int h) {
+    return w > 0 && h > 0 && (double)w * (double)h >= kHiResAutoMinPixels;
+}
+float HiResInitialAutoScale(int w, int h) {
+    return (double)w * (double)h >= 0.8 * 3840.0 * 2160.0 ? 0.50f : 0.85f;
 }
 
 bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
@@ -353,6 +391,40 @@ bool ParseOptions(int argc, wchar_t** argv, Options& o, std::wstring& error) {
             const wchar_t* v = need(L"--jitter-audit"); if (!v) return false; o.jitterAuditPath = v;
         } else if (a == L"--uncapped") {
             o.uncapped = true;
+        } else if (a == L"--render-scale") {
+            // [hi-res] fixed:F (0.25..1.0) | dynamic[:MIN[:MAX]] | native (also bare F = fixed)
+            const wchar_t* v = need(L"--render-scale"); if (!v) return false;
+            const std::wstring spec = v;
+            if (spec == L"native") {
+                o.renderScaleSet = true; o.renderScaleDynamic = false; o.renderScale = 1.0f;
+            } else if (spec == L"dynamic" || spec.rfind(L"dynamic:", 0) == 0) {
+                std::vector<std::wstring> parts;
+                size_t pos = 0;
+                while (true) {
+                    const size_t next = spec.find(L':', pos);
+                    parts.push_back(spec.substr(pos, next == std::wstring::npos ? std::wstring::npos : next - pos));
+                    if (next == std::wstring::npos) break;
+                    pos = next + 1;
+                }
+                if (parts.size() > 3) { error = L"--render-scale dynamic[:MIN[:MAX]] takes at most two numbers"; return false; }
+                float mn = kHiResDefaultFloor, mx = kHiResDefaultCeil;
+                if (parts.size() >= 2 && !ParseFloatW(parts[1].c_str(), mn)) { error = L"bad minimum for --render-scale dynamic"; return false; }
+                if (parts.size() >= 3 && !ParseFloatW(parts[2].c_str(), mx)) { error = L"bad maximum for --render-scale dynamic"; return false; }
+                if (mn < 0.25f || mx > 1.0f || mn > mx) { error = L"--render-scale dynamic needs 0.25 <= MIN <= MAX <= 1.0"; return false; }
+                o.renderScaleSet = true; o.renderScaleDynamic = true; o.renderScaleMin = mn; o.renderScaleMax = mx;
+            } else {
+                std::wstring numText = spec;
+                if (numText.rfind(L"fixed:", 0) == 0) numText = numText.substr(6);
+                float f = 1.0f;
+                if (!ParseFloatW(numText.c_str(), f) || f < 0.25f || f > 1.0f) {
+                    error = L"--render-scale expects fixed:F (0.25..1.0), dynamic[:MIN[:MAX]] or native"; return false;
+                }
+                o.renderScaleSet = true; o.renderScaleDynamic = false; o.renderScale = f;
+            }
+        } else if (a == L"--render-sharpen") {
+            if (!num(L"--render-sharpen", o.renderSharpen) || o.renderSharpen < 0.0f || o.renderSharpen > 1.0f) {
+                error = L"--render-sharpen must be 0..1"; return false;
+            }
         } else if (a == L"--software-render") {
             o.forceWarp = true;
         } else if (a == L"--lang") {
@@ -718,8 +790,17 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
         cfg.objPath = paths.obj; cfg.splitwoodDir = paths.splitwoodDir; cfg.shaderPath = paths.shader; cfg.charPath = paths.charTex; cfg.ashPath = paths.ashTex;
         cfg.width = w; cfg.height = h;
         cfg.forceWarp = o.forceWarp;
+        // [hi-res] deterministic captures stay native unless the test explicitly
+        // passes --render-scale fixed:F (then the 3D passes run at F and the
+        // native-output composite upscales). "dynamic" only applies to the live loop.
+        const bool scaledCapture = o.renderScaleSet && !o.renderScaleDynamic;
+        cfg.renderScale = scaledCapture ? o.renderScale : 1.0f;
+        cfg.sharpenStrength = o.renderSharpen;
         r.init(wic, cfg);
         LogA(r.initLog);
+        LogF("capture render resolution policy: native=%dx%d mode=%s requestedScale=%.3f sharpen=%.2f%s", w, h,
+             scaledCapture && o.renderScale < 0.9999f ? "scaled-test" : "native", cfg.renderScale, o.renderSharpen,
+             o.renderScaleSet && o.renderScaleDynamic ? " (dynamic is live-only; this capture uses native)" : "");
         LogF("renderer: backend=%s software=%d forced=%d gpu=%s", r.softwareRenderer ? "warp" : "hardware", (int)r.softwareRenderer, (int)r.softwareForced, r.gpuName.c_str());
         LogF("fp env after renderer init: mxcsr=0x%04X controlfp=0x%04X", (unsigned)_mm_getcsr(), (unsigned)_controlfp(0, 0));
         PhysicsFpEnv();
@@ -812,7 +893,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
 // -----------------------------------------------------------------------------
 // Live window
 // -----------------------------------------------------------------------------
-constexpr wchar_t kWindowClass[] = L"FirelightV02Game";
+constexpr wchar_t kWindowClass[] = L"FirelightV03Game";
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 16;
 
@@ -856,6 +937,16 @@ struct App {
     double lastMouseMoveAt = 0.0;   // time of the last WM_MOUSEMOVE message
     std::uint32_t loggedHover = 0;
     bool rackFocus = false;         // live: pointer reached for the rack while the hero framing was active
+    // [hi-res adaptive rendering] live 3D render-scale policy state.
+    bool adaptiveDynamic = false;   // dynamic GPU-driven controller active
+    float adaptiveScale = 1.0f;     // requested live 3D scale; renderer reports the actual internal size
+    float adaptiveFloor = kHiResDefaultFloor, adaptiveCeil = kHiResDefaultCeil;
+    int adaptiveUpStreak = 0;
+    double adaptiveNextEval = 0.0;  // next 0.5 s GPU chunk evaluation
+    double adaptiveLockoutUntil = 0.0;
+    // [perf] GPU samples gathered in 0.5 s chunks for the 2 s profile-live line.
+    double pfGpuChunkSum[7] = {};
+    int pfGpuChunkSamples = 0;
 
     // [perf] CPU/GPU profiling accumulators (FIRELIGHT_PROFILE=1 only; microseconds).
     bool profile = false;
@@ -879,6 +970,94 @@ struct App {
     int pfOverlayRedraws = 0, pfBaseRedraws = 0;
 };
 
+// [hi-res adaptive rendering] One controller evaluation from a ~0.5 s GPU
+// timestamp average (values from the FIRELIGHT_PROFILE timestamp ring).
+// The control signal is GPU WORK = whole GPU frame interval minus the composite
+// interval (gpuTotalMs - compMs): the composite is the first pass that writes
+// the flip-model back buffer, so when the true GPU work is far below the vsync
+// period the wait for a free back buffer is charged to that interval (measured:
+// at 1600x900 forced-dynamic, total 16.65 ms with comp 11.85 ms while all other
+// passes summed to ~4.8 ms).  Subtracting it gives a stable work estimate that
+// does not pin to the 16.67 ms frame period, so a fast GPU / low-load frame is
+// correctly seen as headroom instead of being ratcheted down to the floor.
+//   * over budget (work > 14.0 ms): lower the internal scale proportionally to
+//     sqrt(target/work), at least 2 % per step, clamped to the floor;
+//   * headroom (work < 10.0 ms for 6 consecutive 0.5 s evaluations = 3 s,
+//     fps >= 59, past the lockout): raise by at most +6 % scale per step,
+//     clamped to the ceiling;
+//   * between the thresholds: hold (hysteresis band 10.0 .. 14.0 ms GPU work).
+// 12.5 ms GPU-work budget leaves CPU/HUD/present headroom inside a 16.67 ms frame.
+void EvaluateAdaptive(App* a, double gpuWorkMs, double gpuTotalMs, double compMs, int samples, double now) {
+    if (!a || !a->renderer || samples <= 0) return;
+    if (now - a->startedAt < kHiResWarmupSec) return;
+    const float s = a->adaptiveScale;
+    const float total = (float)gpuWorkMs;
+    float ns = s;
+    const char* why = nullptr;
+    if (total > kHiResDownGpuMs) {
+        ns = std::max(a->adaptiveFloor, s * std::sqrt(kHiResTargetGpuMs / total));
+        ns = std::min(ns, s * 0.98f);
+        ns = std::max(ns, a->adaptiveFloor);
+        why = "over-budget";
+        a->adaptiveUpStreak = 0;
+    } else if (total < kHiResUpGpuMs && s < a->adaptiveCeil - 1.0e-4f && now >= a->adaptiveLockoutUntil && a->fps >= 59.0) {
+        if (++a->adaptiveUpStreak >= kHiResUpEvals) {
+            float up = std::min(a->adaptiveCeil, s * std::sqrt(kHiResTargetGpuMs / std::max(total, 1.0f)));
+            up = std::min(up, s + 0.06f);
+            ns = std::min(a->adaptiveCeil, std::max(s * 1.03f, up));
+            why = "headroom";
+        }
+    } else {
+        a->adaptiveUpStreak = 0;
+    }
+    if (why && std::fabs(ns - s) >= 0.003f) {
+        a->adaptiveScale = ns;
+        a->adaptiveUpStreak = 0;
+        a->adaptiveLockoutUntil = now + kHiResUpLockoutSec;
+        a->renderer->setLiveRenderScale(ns);
+        const int iw = std::max(1, (int)std::lround((double)a->renderer->width() * (double)ns));
+        const int ih = std::max(1, (int)std::lround((double)a->renderer->height() * (double)ns));
+        LogF("render scale: %.3f -> %.3f (%s: work=%.2fms total=%.2fms comp=%.2fms n=%d fps=%.1f targetWork=%.1fms down=%.1f up=%.1f; internal %dx%d native %dx%d)",
+             s, ns, why, total, gpuTotalMs, compMs, samples, a->fps, kHiResTargetGpuMs, kHiResDownGpuMs, kHiResUpGpuMs, iw, ih,
+             a->renderer->width(), a->renderer->height());
+    }
+}
+
+// [hi-res adaptive rendering] Re-evaluate the live policy after the window
+// (and therefore the native surface) changed size: F11/Alt+Enter fullscreen
+// <-> windowed, or a drag-resize.  No --render-scale flag: only surfaces at or
+// above kHiResAutoMinPixels use the adaptive path, everything smaller is native.
+void ApplyAdaptivePolicyForSize(App* a) {
+    if (!a || !a->renderer) return;
+    const int w = a->renderer->width(), h = a->renderer->height();
+    if (a->opt.renderScaleSet && !a->opt.renderScaleDynamic) {
+        a->adaptiveDynamic = false;
+        a->renderer->setLiveAdaptiveComposite(false);
+        a->renderer->setLiveRenderScale(a->opt.renderScale);
+        LogF("render resolution policy: native=%dx%d mode=%s scale=%.3f (fixed --render-scale)", w, h,
+             a->opt.renderScale >= 0.9999f ? "native" : "fixed", a->opt.renderScale);
+        return;
+    }
+    const bool forced = a->opt.renderScaleSet && a->opt.renderScaleDynamic;
+    const bool dyn = forced || HiResAutoEligible(w, h);
+    a->adaptiveFloor = forced ? a->opt.renderScaleMin : kHiResDefaultFloor;
+    a->adaptiveCeil = forced ? a->opt.renderScaleMax : kHiResDefaultCeil;
+    a->adaptiveDynamic = dyn;
+    a->renderer->setLiveAdaptiveComposite(dyn);
+    if (dyn) {
+        a->adaptiveScale = std::clamp(HiResInitialAutoScale(w, h), a->adaptiveFloor, a->adaptiveCeil);
+        LogF("render resolution policy: native=%dx%d mode=adaptive policy=%s initialScale=%.3f floor=%.3f ceil=%.3f targetGpuMs=%.1f downGpuMs=%.1f upGpuMs=%.1f upEvals=%d lockoutSec=%.1f",
+             w, h, forced ? "forced" : "auto", a->adaptiveScale, a->adaptiveFloor, a->adaptiveCeil, kHiResTargetGpuMs, kHiResDownGpuMs, kHiResUpGpuMs, kHiResUpEvals, kHiResUpLockoutSec);
+    } else {
+        a->adaptiveScale = 1.0f;
+        LogF("render resolution policy: native=%dx%d mode=native (below hi-res threshold %.0fx%.0f)", w, h, 2560.0, 1440.0);
+    }
+    a->renderer->setLiveRenderScale(a->adaptiveScale);
+    a->adaptiveUpStreak = 0;
+    a->adaptiveLockoutUntil = NowSeconds() + kHiResUpLockoutSec;
+    a->adaptiveNextEval = NowSeconds() + kHiResEvalPeriodSec;
+}
+
 bool ComputeRackRect(App* a) {
     const auto& boxes = a->session->World().staticBoxes();
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
@@ -899,7 +1078,7 @@ void RefreshTitle(App* a) {
     float yaw = 0, pitch = 0; s.AimAngles(yaw, pitch);
     float jit = s.IsHolding() ? s.World().heldJitterYaw(s.HoldId()) * 57.29578f : 0.0f;
     wchar_t buf[768] = {};
-    swprintf_s(buf, L"Firelight v0.2 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | hover=%u | rack=%d | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
+    swprintf_s(buf, L"Firelight v0.3 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | hover=%u | rack=%d | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
                s.FreshPlacedCount(), s.FreshPlacedSettledCount(), s.AsleepCount(), PhaseName(s.GetPhase()), s.HoldId(), s.HoverId(), s.RackRemainingCount(), ax, az,
                (int)std::lround(yaw), (int)std::lround(pitch), (int)std::lround(jit), s.BurnTime(), s.BurningCount(), s.ConsumedCount(), s.FuelEndTime(), s.EmberHeat());
     if (wcscmp(a->lastTitle, buf) != 0) {
@@ -1411,22 +1590,47 @@ void TickLive(App* a) {
         a->pfLoopUs += (now - t0) * 1.0e6;
         if (rendered) ++a->pfFrames;
     }
+    // [hi-res adaptive rendering] GPU samples arrive in 0.5 s chunks: they feed
+    // the profiler totals of the next 2 s profile-live line and, on scheduled
+    // ticks, the adaptive controller (EvaluateAdaptive).
+    auto consumeGpuChunk = [&](bool allowAdaptive) {
+        double chunk[7] = {};
+        int chunkN = 0;
+        if (!a->renderer->profileGpu || !a->renderer->consumeGpuProfile(chunk, chunkN) || chunkN <= 0) return;
+        if (a->profile) {
+            for (int gi = 0; gi < 7; ++gi) a->pfGpuChunkSum[gi] += chunk[gi] * (double)chunkN;
+            a->pfGpuChunkSamples += chunkN;
+        }
+        if (allowAdaptive && a->adaptiveDynamic) {
+            // GPU work = whole frame interval minus the composite interval
+            // (see EvaluateAdaptive: the composite may absorb the flip wait).
+            EvaluateAdaptive(a, std::max(0.0, chunk[6] - chunk[4]), chunk[6], chunk[4], chunkN, now);
+        }
+    };
+    if ((a->adaptiveDynamic || a->profile) && a->renderer->profileGpu && now >= a->adaptiveNextEval) {
+        a->adaptiveNextEval = now + kHiResEvalPeriodSec;
+        consumeGpuChunk(true);
+    }
     if (now - a->fpsWindowStart >= 2.0) {
         const double win = now - a->fpsWindowStart;
         a->fps = (double)a->fpsWindowFrames / win;
+        if (a->profile || a->adaptiveDynamic) consumeGpuChunk(false);   // flush the partial chunk into the 2 s profile totals
         if (a->profile) {
             const double n = (double)std::max(1, a->pfFrames);
+            const int samples = a->pfGpuChunkSamples;
             double gpu[7] = {};
-            int samples = 0;
-            a->renderer->consumeGpuProfile(gpu, samples);
-            LogF("profile-live: frames=%d period=%.2fms fps=%.1f | cpu ms/frame: advance=%.3f submit(noPresent)=%.3f presentWait=%.3f loop=%.3f | hud GDI+ redraws=%d (overlay=%d base=%d; %.2f/frame) avgRedrawMs=%.3f amortizedMs=%.3f max=%.3f | gpu ms/frame(n=%d): env=%.3f logs=%.3f fire=%.3f bloom=%.3f comp=%.3f hudOverlay=%.3f total=%.3f | presentMode=%d tearingSupported=%d",
+            for (int gi = 0; gi < 7; ++gi) gpu[gi] = samples > 0 ? a->pfGpuChunkSum[gi] / (double)samples : 0.0;
+            LogF("profile-live: frames=%d period=%.2fms fps=%.1f | cpu ms/frame: advance=%.3f submit(noPresent)=%.3f presentWait=%.3f loop=%.3f | hud GDI+ redraws=%d (overlay=%d base=%d; %.2f/frame) avgRedrawMs=%.3f amortizedMs=%.3f max=%.3f | gpu ms/frame(n=%d): env=%.3f logs=%.3f fire=%.3f bloom=%.3f comp=%.3f hudOverlay=%.3f total=%.3f | presentMode=%d tearingSupported=%d | render=%dx%d scale=%.3f adaptive=%d",
                  a->pfFrames, win * 1000.0 / n, a->fps, a->pfAdvanceUs / n / 1000.0, a->pfSubmitUs / n / 1000.0, a->pfPresentUs / n / 1000.0, a->pfLoopUs / n / 1000.0,
                  a->pfGdiRedraws, a->pfOverlayRedraws, a->pfBaseRedraws, a->pfGdiRedraws / n, a->pfGdiRedraws ? a->pfGdiUs / (double)a->pfGdiRedraws / 1000.0 : 0.0,
                  a->pfGdiUs / n / 1000.0, a->pfGdiMaxUs / 1000.0,
-                 samples, gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], gpu[5], gpu[6], a->renderer->presentMode, (int)a->renderer->tearingSupported);
+                 samples, gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], gpu[5], gpu[6], a->renderer->presentMode, (int)a->renderer->tearingSupported,
+                 a->renderer->renderWidth(), a->renderer->renderHeight(), a->renderer->liveRenderScale(), (int)a->adaptiveDynamic);
             a->pfAdvanceUs = a->pfSubmitUs = a->pfPresentUs = a->pfLoopUs = a->pfGdiUs = a->pfGdiMaxUs = 0.0;
             a->pfGdiRedraws = a->pfOverlayRedraws = a->pfBaseRedraws = 0;
             a->pfFrames = 0;
+            for (double& v : a->pfGpuChunkSum) v = 0.0;
+            a->pfGpuChunkSamples = 0;
         }
         a->fpsWindowStart = now;
         a->fpsWindowFrames = 0;
@@ -1644,6 +1848,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (CreateSurface(a, w, h)) {
                 // [perf] live: the swap-chain buffers were resized inside CreateSurface;
                 // the render loop presents the next frame (no synchronous offscreen render here).
+                if (a->live) ApplyAdaptivePolicyForSize(a);   // [hi-res] re-evaluate auto policy for the new native size
                 if (!a->live) {
                     RenderFrame(a);
                     InvalidateRect(hwnd, nullptr, FALSE);
@@ -1831,6 +2036,19 @@ int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSin
     }
 
     float crx = 1, cry = 0, crz = 0;
+    // [hi-res adaptive rendering] resolve the live render-scale policy for the
+    // initial native surface.  No flag: automatic dynamic only at >= 2560x1440
+    // pixels (1440x810 stays native).  --render-scale fixed:F -> fixed at any
+    // size; dynamic[:MIN[:MAX]] -> forced dynamic (tests) at any size.
+    {
+        const bool forced = a->opt.renderScaleSet && a->opt.renderScaleDynamic;
+        const bool autoPol = !a->opt.renderScaleSet && HiResAutoEligible(clientW, clientH);
+        a->adaptiveDynamic = forced || autoPol;
+        a->adaptiveFloor = forced ? a->opt.renderScaleMin : kHiResDefaultFloor;
+        a->adaptiveCeil = forced ? a->opt.renderScaleMax : kHiResDefaultCeil;
+        a->adaptiveScale = a->adaptiveDynamic ? std::clamp(HiResInitialAutoScale(clientW, clientH), a->adaptiveFloor, a->adaptiveCeil)
+                          : (a->opt.renderScaleSet && !a->opt.renderScaleDynamic ? a->opt.renderScale : 1.0f);
+    }
     a->renderer = std::make_unique<FinalRenderer>();
     try {
         FinalRendererConfig cfg;
@@ -1839,12 +2057,27 @@ int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSin
         cfg.width = clientW; cfg.height = clientH;
         cfg.forceWarp = a->opt.forceWarp;
         cfg.progress = progress;   // [shell] UI progress + async HLSL compile
+        cfg.sharpenStrength = a->opt.renderSharpen;
+        // GPU timing queries are needed by the adaptive controller; when no
+        // fixed override was given also arm them for windowed starts because a
+        // later F11 fullscreen toggle may enable the automatic policy.
+        cfg.enableGpuTiming = a->adaptiveDynamic || !a->opt.renderScaleSet;
         a->renderer->init(a->wic.Get(), cfg);
         a->renderer->uncapped = a->opt.uncapped;
+        a->renderer->setLiveRenderScale(a->adaptiveScale);
+        a->renderer->setLiveAdaptiveComposite(a->adaptiveDynamic);
         LogA(a->renderer->initLog);
         LogF("fp env after renderer init: mxcsr=0x%04X controlfp=0x%04X", (unsigned)_mm_getcsr(), (unsigned)_controlfp(0, 0));
         PhysicsFpEnv();
         LogF("renderer ready: backend=%s software=%d forced=%d gpu=%s initMs=%.1f triangles/bodies=%d groups=%d", a->renderer->softwareRenderer ? "warp" : "hardware", (int)a->renderer->softwareRenderer, (int)a->renderer->softwareForced, a->renderer->gpuName.c_str(), a->renderer->initMs, a->renderer->meshTriangles, a->renderer->groupCount);
+        LogF("render resolution policy: native=%dx%d mode=%s initialScale=%.3f internalRequested=%dx%d floor=%.3f ceil=%.3f targetGpuMs=%.1f downGpuMs=%.1f upGpuMs=%.1f upEvals=%d lockoutSec=%.1f sharpen=%.2f",
+             clientW, clientH,
+             a->adaptiveDynamic ? (a->opt.renderScaleSet && a->opt.renderScaleDynamic ? "adaptive-forced" : "adaptive-auto")
+                                : (a->adaptiveScale < 0.9999f ? "fixed" : "native"),
+             a->adaptiveScale,
+             std::max(1, (int)std::lround((double)clientW * (double)a->adaptiveScale)),
+             std::max(1, (int)std::lround((double)clientH * (double)a->adaptiveScale)),
+             a->adaptiveFloor, a->adaptiveCeil, kHiResTargetGpuMs, kHiResDownGpuMs, kHiResUpGpuMs, kHiResUpEvals, kHiResUpLockoutSec, a->opt.renderSharpen);
         a->renderer->cameraRight(crx, cry, crz);
         float ex = 0, ey = 0, ez = 0; a->renderer->cameraEye(ex, ey, ez);
         LogF("camera(world): eye=(%.4f,%.4f,%.4f) right=(%.5f,%.3f,%.5f) holdPlaneY=%.3f", ex, ey, ez, crx, cry, crz, finalgame::kHoldPlaneY);
@@ -1936,6 +2169,8 @@ int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSin
         a->startedAt = a->lastTick;
         a->fpsWindowStart = a->lastTick;
         a->fpsWindowFrames = 0;
+        a->adaptiveNextEval = a->lastTick + kHiResEvalPeriodSec;   // [hi-res] controller / GPU chunk cadence
+        a->adaptiveLockoutUntil = a->lastTick + kHiResUpLockoutSec;
         bool running = true;
         while (running) {
             MSG msg{};
@@ -1964,13 +2199,16 @@ int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSin
 }
 
 void UsageToLog() {
-    LogA("Firelight.exe [options]  (v0.2: portable single-file build; borderless-fullscreen GUI shell with startup splash; point-select any spare in the rack, R reloads the rack; per-log mass-sized burn; refuel, rekindle; collider-synchronized shrink; contact-rooted char, fused ember bed, timber rack and masonry)");
+    LogA("Firelight.exe [options]  (v0.3: portable single-file build; borderless-fullscreen GUI shell with startup splash; point-select any spare in the rack, R reloads the rack; per-log mass-sized burn; refuel, rekindle; collider-synchronized shrink; contact-rooted char, fused ember bed, timber rack and masonry)");
     LogA("  Live game (default): Win32 window + D3D11 (hardware GPU, else WARP software) + Jolt CPU physics + GDI+ HUD");
     LogA("    --fullscreen            default: borderless WS_POPUP fullscreen on the primary monitor (no title bar, not topmost)");
     LogA("    --windowed [WxH]        normal resizable window with title bar (client default 1440x810, fitted to the work area)");
     LogA("    --width N --height N    capture/output size; in the live GUI this also selects windowed mode with the given client size");
     LogA("    --no-splash             skip the startup splash (useful for automation/diagnostics)");
     LogA("    --uncapped              live only: uncapped presentation (tearing allowed) instead of 60 Hz vsync");
+    LogA("    --render-scale SPEC     [hi-res] internal 3D scale: fixed:F (0.25..1.0), dynamic[:MIN[:MAX]] or native; output and HUD always stay native");
+    LogA("                            default: automatic dynamic only on surfaces >= 2560x1440 pixels (60 fps GPU budget, floor 0.25); 1440x810 stays native; captures stay native unless fixed:F");
+    LogA("    --render-sharpen F      [hi-res] light unsharp strength 0..1 (default 0.30) applied to the scene when the 3D target is upscaled; 0 = pure bilinear");
     LogA("    --f12 <png>             F12 screenshot path (default <asset-root>/captures/f12.png; embedded asset-root is the LocalAppData cache dir)");
     LogA("    --seed F --exposure F --ember F --relief F");
     LogA("    --log <file>            write diagnostics to a text file");
