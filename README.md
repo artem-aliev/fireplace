@@ -8,9 +8,9 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4.svg)](#windows-requirements)
 [![Status: v0.1 prototype](https://img.shields.io/badge/status-v0.1%20prototype-orange.svg)](#prototype-status)
 
-![Firelight real gameplay storyboard: picks, throws, ignition, burn-down, refuel, and rekindle](media/hero.gif)
+![Firelight mid-burn hero shot: bright flames over glowing, charred split logs inside the brick firebox](media/hero.gif)
 
-*Every frame is from the real v0.1 executable, captured by the hardware interactive E2E run at 1440×810. The GIF is a 12-frame, 960×540 storyboard (0.9 fps, longer hold on the last frame), not real-time video and not a mockup. The run uses `FIRELIGHT_BURN_SCALE=24` to fast-forward the combustion clock during automated testing, so HUD timers advance faster than wall time.*
+*A real 2.5-second loop from the middle of the burn (burn clock ≈4:40–4:42), rendered by the shipped v0.1 executable on hardware D3D11 with seed 7. The 30 frames are separate deterministic offscreen captures at 1600×900 (state `burning`), exactly five fixed 1/60 s physics steps (1/12 s) apart, so the flame advances at real-time speed. For this hero shot each frame is cropped to the 1280×720 firebox (the HUD and log rack fall outside the crop), resized to 960×540 and encoded for an average of 12 fps (2.5 s per loop); the short loop is intentional. Every GIF frame comes from one real rendered frame — only cropping, resizing, palette quantisation and looping are editorial; there is no storyboard, mockup, frame blending or interpolation.*
 
 ## What is Firelight?
 
