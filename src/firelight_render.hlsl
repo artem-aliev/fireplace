@@ -95,6 +95,12 @@ cbuffer FrameCB : register(b0) {
     float4 gBodyFuelInfo[MAX_BODIES];
     float4 gFlamePos[MAX_FLAMES];    // xyz = base (world metres), w = half width
     float4 gFlameData[MAX_FLAMES];   // x = height, y = seed, z = intensity, w = age 0..1
+    // [stage9-char] per-contact heat from the Jolt contact cache (FinalFrameCB::
+    // bodyContactHeat, float4 #300..347 -- layout-pinned after the 64-slot flame
+    // arrays that precede it in this cbuffer).  x = hot 0..1, y = kind
+    // (0 burning wood-wood, 1 ember bed / floor / ash partner, 2 cold), z = raw
+    // thermal weight, w = partner body id.  Same slot k as gBodyContact[bid*3+k].
+    float4 gBodyContactHeat[MAX_BODIES * CONTACTS_PER_BODY];
 };
 
 // Auxiliary constants of the stage3-flame passes (renderer-owned, b1).
@@ -422,6 +428,7 @@ struct RackVSIn {
     float3 nrm : NORMAL;
     float2 uv  : TEXCOORD0;
     float4 tint : COLOR0;
+    float4 attr : TEXCOORD1;     // [stage9-facade] x=edge wear, y=grain mode, z=board random, w=AO
 };
 struct RackVSOut {
     float4 pos : SV_Position;
@@ -429,6 +436,7 @@ struct RackVSOut {
     float3 nrm : TEXCOORD1;
     float2 uv  : TEXCOORD2;
     float4 tint : TEXCOORD3;
+    float4 attr : TEXCOORD4;
 };
 RackVSOut RackVS(RackVSIn v) {
     RackVSOut o;
@@ -437,53 +445,116 @@ RackVSOut RackVS(RackVSIn v) {
     o.nrm = v.nrm;
     o.uv = v.uv;
     o.tint = v.tint;
+    o.attr = v.attr;
     return o;
 }
+// -----------------------------------------------------------------------------
+// [stage9-facade] Joinery-aware timber shader for the firewood rack.
+// Each board is a chamfered solid (see buildRackVertices in final_renderer.cpp):
+//   attr.x = 1 on chamfer strips / corner triangles (worn arrises, lighter, glossier)
+//   attr.y = grain mode 0..3 (long X, long Y, end grain, long Z)
+//   attr.z = per-board random;  tint.rgb = aged walnut/oak tone;  tint.a = kind
+// The barewood maps supply the real grain; a procedural pass adds streaks,
+// pores, end-grain rings on the pegs, finish variation and contact occlusion.
+// -----------------------------------------------------------------------------
 float4 RackPS(RackVSOut i) : SV_Target {
     float3 N = normalize(i.nrm);
-    float3 alb = flSrgbToLinear(gAlbedo.Sample(gSamp, i.uv).rgb);
-    // [stage4-polish] Weathered, soot-stained rack boards: vertical grime streaks,
-    // uneven dark staining and fine grain break the uniform bright-orange barewood
-    // of the prototype display rack.  The back board / cavity reads darker so the
-    // gaps between the logs are deep instead of a fruit-box backdrop.
-    float streak = flbFbm3(i.wp * float3(11.0, 1.6, 11.0) + 1.3, 911u, 3);
-    float blotch = flbFbm3(i.wp * float3(14.0, 14.0, 14.0) + 4.1, 913u, 3);
-    float grain = flbFbm3(i.wp * float3(60.0, 5.0, 60.0) + 2.7, 917u, 2);
-    alb *= 0.55 + 0.75 * streak;
-    alb *= 0.72 + 0.48 * blotch;
-    alb *= 0.84 + 0.30 * grain;
-    float cavity = saturate((-i.wp.z + 0.02) * 5.0);
-    alb *= lerp(1.0, 0.55, cavity * step(-0.15, N.z));
-    float3 a = alb * i.tint.rgb;
-    float3 nm = gNormal.Sample(gSamp, i.uv).xyz * 2.0 - 1.0;
-    float rough = saturate(gRough.Sample(gSamp, i.uv).r * 1.05 + 0.20 + 0.10 * blotch);
-    float3 V = normalize(gCamPos.xyz - i.wp);
-    // cheap tangent frame from the dominant axis for a little bark/wood relief
-    float3 T = normalize(abs(N.y) > 0.5 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0));
-    T = normalize(T - N * dot(T, N));
-    float3 B = cross(N, T);
-    float3 Nw = normalize(N * nm.z + T * nm.x + B * nm.y);
+    float3 P = i.wp;
+    float kind = i.tint.a;
+    float edge = saturate(i.attr.x);
+    int gmode = (int)(i.attr.y + 0.5);
+    float seed = i.attr.z;
+    float2 uv = i.uv;
+
+    // ---- wood albedo: dark oiled walnut / aged oak from the barewood grain maps ----
+    float3 raw = flSrgbToLinear(gAlbedo.Sample(gSamp, uv).rgb);
+    // pull some of the fresh-wood chroma out so the timber reads smoke-brown, not orange
+    float rawL = dot(raw, float3(0.2126, 0.7152, 0.0722));
+    raw = lerp(raw, float3(rawL, rawL, rawL), 0.30);
+    float3 alb = pow(max(raw, 0.0), 1.18) * i.tint.rgb * 1.30;
+    // long weathering streaks following the fibre direction, plus broad patina blotches
+    float streaks = flbFbm3(float3(uv.x * 26.0, uv.y * 1.6, seed * 7.0) + 3.1, 911u, 3);
+    float blotch  = flbFbm3(P * 8.5 + seed * 5.0, 913u, 3);
+    float pores   = flbFbm3(float3(uv.x * 190.0, uv.y * 16.0, seed * 11.0) + 2.7, 917u, 2);
+    alb *= 0.62 + 0.74 * streaks;
+    alb *= 0.66 + 0.62 * blotch;
+    alb *= 0.78 + 0.40 * pores;
+    // end grain: concentric growth rings (pegs and the ends of boards)
+    if (gmode == 2) {
+        float rr = length((uv - float2(0.5, 0.5)) * float2(1.0, 0.92));
+        float warp = flbFbm3(P * 140.0 + seed * 3.0, 919u, 2);
+        float rings = 0.5 + 0.5 * sin(rr * 760.0 + 6.0 * warp + seed * 31.0);
+        rings = smoothstep(0.20, 0.90, rings);
+        alb *= 0.70 + 0.52 * rings;
+        alb *= 1.06 + 0.20 * seed;
+    }
+    // worn, handled arrises: finish rubbed back lighter, and slightly oilier
+    alb = lerp(alb, alb * 1.26 + float3(0.009, 0.006, 0.003), edge * 0.55);
+
+    // ---- micro relief + roughness --------------------------------------------------
+    float3 nm = gNormal.Sample(gSamp, uv).xyz * 2.0 - 1.0;
+    nm.xy *= 1.55;
+    float3 B;
+    if (gmode == 1)      B = float3(0.0, 1.0, 0.0);
+    else if (gmode == 3) B = float3(0.0, 0.0, 1.0);
+    else if (gmode == 2) {
+        B = (abs(N.y) > 0.6) ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+    } else               B = float3(1.0, 0.0, 0.0);          // long X
+    B = B - N * dot(B, N);
+    float bl = length(B);
+    B = (bl > 1.0e-4) ? B / bl : normalize(cross(N, float3(0.31, 0.77, 0.55)));
+    float3 T = normalize(cross(B, N));
+    float3 Nw = normalize(N * max(nm.z, 0.15) + T * nm.x + B * nm.y);
+    float roughMap = gRough.Sample(gSamp, uv).r;
+    float rough = saturate(0.46 + 0.42 * roughMap + 0.10 * blotch - 0.12 * edge);
+    float sheen = 0.22 + 0.22 * edge;                        // soft hand-rubbed finish
+
+    // ---- analytic contact occlusion inside the case --------------------------------
+    float ao = i.attr.w;
+    float back = saturate((-0.155 - P.z) / 0.085);           // near the back panel
+    ao *= 1.0 - 0.42 * back * saturate(0.62 + 0.38 * N.z);
+    float nearL = saturate((0.845 - P.x) / 0.070);
+    float nearR = saturate((P.x - 1.355) / 0.070);
+    ao *= 1.0 - 0.34 * saturate(nearL + nearR) * saturate(1.0 - 0.55 * abs(N.x));
+    ao *= lerp(0.58, 1.0, saturate(0.5 + 0.5 * N.y));         // undersides sit in shade
+    ao *= lerp(0.68, 1.0, smoothstep(0.0, 0.20, P.y));        // darker toward the hearth
+    // just below a deck or tier the board is sheltered from the room key
+    float shelter = 0.0;
+    shelter += (1.0 - smoothstep(0.0, 0.075, 0.240 - P.y)) * step(P.y, 0.240);
+    shelter += (1.0 - smoothstep(0.0, 0.075, 0.347 - P.y)) * step(P.y, 0.347) * step(0.300, P.y);
+    shelter += (1.0 - smoothstep(0.0, 0.075, 0.4535 - P.y)) * step(P.y, 0.4535) * step(0.405, P.y);
+    ao *= 1.0 - 0.30 * saturate(shelter) * saturate(0.5 + 0.5 * N.z);
+    ao = saturate(ao);
+    // grime collects in the shade and in the pores
+    alb *= lerp(0.80, 1.0, ao);
+
+    // ---- lighting: room key/fill/backlight + live fire + contact bounce -----------
+    float3 V = normalize(gCamPos.xyz - P);
     float firePresence = saturate(gMisc.w * 0.9);
     float3 skyAmb = float3(0.30, 0.35, 0.45) * 0.26;
     float3 gndAmb = float3(0.26, 0.18, 0.12) * 0.22;
-    float3 hemi = lerp(gndAmb, skyAmb, saturate(0.5 + 0.5 * N.y));
-    float3 col = a * (hemi * 1.15 + gndAmb * 0.30) * lerp(1.0, 0.76, firePresence);
-    // [stage4-polish] a calmer key/fill on the rack: it no longer jumps out of the
-    // dim room with more light than the hearth itself.
-    col += flShadeLight(Nw, V, normalize(float3(-0.42, 0.78, 0.55)), float3(1.0, 0.88, 0.74), 1.55 * lerp(1.0, 0.60, firePresence), a, rough);
-    col += flShadeLight(Nw, V, normalize(float3(0.70, 0.15, 0.55)), float3(0.50, 0.62, 0.90), 0.20 * lerp(1.0, 0.66, firePresence), a, rough);
-    col += flShadeLight(Nw, V, normalize(float3(0.20, 0.50, -0.85)), float3(1.0, 0.55, 0.28), 0.55 * lerp(1.0, 0.45, firePresence), a, rough);
+    float3 hemi = lerp(gndAmb, skyAmb, saturate(0.5 + 0.5 * Nw.y));
+    float3 col = alb * (hemi * 1.15 + gndAmb * 0.30) * ao * lerp(1.0, 0.76, firePresence);
+    col += flShadeLight(Nw, V, normalize(float3(-0.42, 0.78, 0.55)), float3(1.0, 0.88, 0.74), 1.80 * lerp(1.0, 0.62, firePresence), alb, rough);
+    col += flShadeLight(Nw, V, normalize(float3(0.70, 0.15, 0.55)), float3(0.50, 0.62, 0.90), 0.24 * lerp(1.0, 0.66, firePresence), alb, rough);
+    col += flShadeLight(Nw, V, normalize(float3(0.20, 0.50, -0.85)), float3(1.0, 0.55, 0.28), 0.60 * lerp(1.0, 0.45, firePresence), alb, rough);
     float3 fireDiff = float3(0.0, 0.0, 0.0);
     [loop] for (int f = 0; f < 8; f++) {
-        float3 dl = gLightPos[f].xyz - i.wp;
+        float3 dl = gLightPos[f].xyz - P;
         float d2 = dot(dl, dl);
         float3 L = dl * rsqrt(max(d2, 1.0e-5));
         float wrap = saturate(dot(Nw, L) * 0.70 + 0.30);
-        fireDiff += gLightCol[f].rgb * (wrap * wrap / (d2 + 0.045));
+        float ndh = saturate(dot(Nw, normalize(L + V)));
+        float spec = pow(ndh, 28.0) * (0.25 + 0.75 * edge) * 0.35;
+        fireDiff += gLightCol[f].rgb * ((wrap * wrap + spec) / (d2 + 0.045));
     }
-    col += a * fireDiff * 0.0200;
-    // soft grounding: boards darken toward the floor and inside the shelf corners
-    col *= 0.72 + 0.28 * saturate(i.wp.y * 3.0);
+    col += alb * fireDiff * 0.0230 * ao;
+    // [stage6-light] live contact-rooted bounce lights warm the bevels when burning
+    {
+        float3 fbd, fbs, fbb, fbr;
+        fbBounceShade(Nw, V, P, alb, min(rough + 0.05, 0.995), ao, sheen * 0.5, FB_MAX_LIGHTS, fbd, fbs, fbb, fbr);
+        col += (fbd + fbs + fbb + fbr) * 0.62 * saturate(0.35 + ao);
+    }
     return float4(max(col, 0.0), 1.0);
 }
 
@@ -513,6 +584,15 @@ float4 PSMain(VSOut i) : SV_Target {
     // group): the fresh cream discs no longer glow like clean coins against the dark
     // stained rack.  Burned ends still go through the same char/ash path below.
     if ((int)(gMisc.z + 0.5) == 1) albedo *= float3(0.800, 0.755, 0.685);
+    // [stage9-facade] Rack-stored split logs are seasoned firewood, not freshly planed
+    // pale boards: pull the cream barewood toward aged grey-brown timber (only for
+    // unignited rack spares, so hearth logs / burning logs / ash keep their response).
+    if (gBodyXform[bid].y < 0.5 && ((fuelFlags & 3u) == 0u)) {
+        float3 grey = float3(dot(albedo, float3(0.30, 0.52, 0.18)), dot(albedo, float3(0.27, 0.55, 0.18)), dot(albedo, float3(0.24, 0.50, 0.26)));
+        albedo = lerp(albedo * float3(0.42, 0.36, 0.28), grey * float3(0.48, 0.44, 0.38), 0.62);
+        // a little vertical grime gradient: stored ends and shadowed undersides darker
+        albedo *= 0.86 + 0.14 * saturate(i.uv.y * 1.3 + 0.35);
+    }
     float3 nm = gNormal.Sample(gSamp, i.uv).xyz * 2.0 - 1.0;
     float roughBase = gRough.Sample(gSamp, i.uv).r;
     float ao = gAO.Sample(gSamp, i.uv).r;
@@ -553,11 +633,15 @@ float4 PSMain(VSOut i) : SV_Target {
     [loop] for (int k = 0; k < CONTACTS_PER_BODY; k++) {
         float4 cc = gBodyContact[bid * CONTACTS_PER_BODY + k];
         if (cc.w > 0.001) {
+            float4 chk = gBodyContactHeat[bid * CONTACTS_PER_BODY + k];
             float dxs = (i.lp.x - cc.x) * skx;
             float dTrans = length(i.lp.yz - cc.yz) * skr;
             float kAx = dxs / 0.078;
             float kArc = dTrans / 0.052;
-            heatMask += cc.w * exp(-0.5 * (kAx * kAx + kArc * kArc));
+            // [stage9-char] only a HOT contact heats the wood: a cold wall / rack
+            // touch or a faded partner no longer bakes a scorch halo.  At the
+            // established-fire hot == 1 this is exactly the stage8 kernel.
+            heatMask += cc.w * (0.25 + 0.75 * saturate(chk.x)) * exp(-0.5 * (kAx * kAx + kArc * kArc));
         }
     }
     // break the kernel into organic, grain-following scorch lobes (soft breakup)
@@ -565,6 +649,33 @@ float4 PSMain(VSOut i) : SV_Target {
     float wisp2 = flbFbm3(i.lp * float3(14.0, 20.0, 14.0) + 8.1, seed + 227u, 2);
     heatMask *= saturate(0.60 + 0.80 * wisp + 0.45 * (wisp2 - 0.5));
     float contact = saturate(dims.w + heatMask);
+
+    // --- [stage9-char] hot-contact exposure for the char-spread front ----------------
+    // Replaces the old uniform "veil" (which charred every pixel of every log by
+    // bt ~60 s).  The exposure is built ONLY from the real Jolt contact patches
+    // (gBodyContact) weighted by their live thermal hotness (gBodyContactHeat),
+    // with two length scales: a tight seam seed creeping along the grain, and a
+    // broader warm halo that reaches the flat faces around the seam.  It is a
+    // pure function of the frame constants + the log-local position (no history).
+    float charHeat = 0.0;
+    [loop] for (int ck = 0; ck < CONTACTS_PER_BODY; ck++) {
+        float4 cc = gBodyContact[bid * CONTACTS_PER_BODY + ck];
+        float4 chk = gBodyContactHeat[bid * CONTACTS_PER_BODY + ck];
+        if (cc.w > 0.001 && chk.x > 0.001) {
+            float dxs = (i.lp.x - cc.x) * skx;
+            float dTrans = length(i.lp.yz - cc.yz) * skr;
+            // physical log radius is ~5.5 cm / length ~37 cm (split-mesh raw units
+            // are scaled by kr ~0.46, kx ~0.93): the halo must stay well inside
+            // the cross-section, otherwise every pixel gets the same exposure.
+            float seedK = exp(-0.5 * (dxs * dxs / (0.050 * 0.050) + dTrans * dTrans / (0.028 * 0.028)));
+            float haloK = exp(-0.5 * (dxs * dxs / (0.130 * 0.130) + dTrans * dTrans / (0.052 * 0.052)));
+            charHeat += cc.w * saturate(chk.x) * (0.80 * seedK + 0.48 * haloK);
+        }
+    }
+    // ragged hot-spot breakup: the halo is never a clean ellipse around the contact
+    float chWisp = flbFbm3(i.lp * float3(13.0, 58.0, 58.0) + 3.7, seed + 239u, 3);
+    float chWisp2 = flbFbm3(i.lp * float3(31.0, 120.0, 120.0) + 7.1, seed + 241u, 2);
+    charHeat *= saturate(0.62 + 0.72 * chWisp + 0.42 * (chWisp2 - 0.5));
 
     // --- world-space "underside" of this pixel (stage3-char) -------------------------
     // hN: height relative to the body centre in units of its radius (-1 bottom .. +1 top);
@@ -589,6 +700,7 @@ float4 PSMain(VSOut i) : SV_Target {
     bi.under = underW;
     bi.downN = downW;
     bi.species = therm.w;      // host now packs the species index here (was: burn)
+    bi.charHeat = saturate(charHeat);   // [stage9-char] hot-contact exposure 0..1
     FLBParams bp;
     bp.progress = saturate(dims.z);
     bp.time = gParams.x;

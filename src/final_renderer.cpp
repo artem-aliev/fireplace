@@ -108,11 +108,17 @@ float flameTune(const char* name, float def) {
 }
 
 // stage4 rack board vertex: world position/normal, texture uv, tint (rgb) + kind (a)
+// [stage9-facade] attr carries the joinery/material channels added for the
+// chamfered, grained rack: x = edge wear, y = grain mode, z = per-board random,
+// w = AO multiplier.
 struct RackVertex {
     XMFLOAT3 p, n;
     XMFLOAT2 uv;
     XMFLOAT4 tint;
+    XMFLOAT4 attr;
 };
+// 6 inset faces + 12 chamfer strips + 8 corner triangles = 44 triangles = 132 vertices.
+constexpr int kRackVertsPerBox = 132;
 
 // [legacy-fire, stage4] Host anchor for the legacy fire volume.  The final-v13
 // fire box was authored around one canonical hearth pile.  In Stage IV the
@@ -155,35 +161,144 @@ int legacyPileMetrics(const GameRenderState& st, int nb, XMFLOAT3& centroid, XMF
     return count;
 }
 
-// stage4: six textured faces of one rack board box (36 vertices, world space).
-// UVs are world-metre coordinates scaled so the wood texture tiles ~40 cm.
+// [stage9-facade] deterministic per-box hash (no RNG state, stable captures).
+inline float rackHash(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352du;
+    x ^= x >> 15; x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return (float)(x & 0x00ffffffu) * (1.0f / 16777216.0f);
+}
+
+// stage4: six textured faces of one rack board box.  [stage9-facade] Every board
+// is now a chamfered timber (inset faces, 12 full-radius bevel strips, 8 corner
+// triangles) with per-board grain UVs and edge-wear/grain attributes.  Meshes
+// stay inside the Jolt collider extents (the chamfer only rounds the arrises in
+// by a few millimetres), so the physics is untouched.
 void buildRackVertices(const RackBoxDraw& b, RackVertex* out) {
     const float x0 = b.x0, x1 = b.x1, y0 = b.y0, y1 = b.y1, z0 = b.z0, z1 = b.z1;
-    // [stage4-polish] dark stained / sooty rack boards instead of bright orange barewood.
-    const XMFLOAT4 tint = (b.kind == 1) ? XMFLOAT4{ 0.165f, 0.125f, 0.098f, 1.0f }
-                          : (b.kind == 2) ? XMFLOAT4{ 0.120f, 0.092f, 0.074f, 1.0f }
-                                          : XMFLOAT4{ 0.185f, 0.142f, 0.108f, 1.0f };
-    const float T = 2.6f;
-    int w = 0;
-    auto quad = [&](XMFLOAT3 p0, XMFLOAT3 p1, XMFLOAT3 p2, XMFLOAT3 p3, XMFLOAT3 n,
-                    XMFLOAT2 u0, XMFLOAT2 u1, XMFLOAT2 u2, XMFLOAT2 u3) {
-        const XMFLOAT3 P[4] = { p0, p1, p2, p3 };
-        const XMFLOAT2 U[4] = { u0, u1, u2, u3 };
-        const int order[6] = { 0, 1, 2, 0, 2, 3 };
-        for (int k = 0; k < 6; ++k) {
-            RackVertex& v = out[w++];
-            v.p = P[order[k]]; v.n = n; v.uv = U[order[k]]; v.tint = tint;
+    const float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    const int kind = b.kind;
+    // aged, oiled walnut / dark oak tones (rgb multiplier over the barewood maps);
+    // [stage9-facade r2] less orange, ~20% darker: weathered smoke-brown timber.
+    XMFLOAT3 tone{ 0.258f, 0.196f, 0.140f };
+    float bev = 0.0036f;
+    int grain = 0;                       // 0 = long X, 1 = long Y, 2 = end-grain, 3 = long Z
+    switch (kind) {
+        case 0: tone = { 0.262f, 0.200f, 0.144f }; bev = 0.0038f; grain = 0; break;  // shelf / tier planks
+        case 1: tone = { 0.280f, 0.215f, 0.157f }; bev = 0.0046f; grain = 0; break;  // front lip
+        case 2: tone = { 0.220f, 0.169f, 0.123f }; bev = 0.0055f; grain = 1; break;  // legs / corner posts
+        case 3: tone = { 0.238f, 0.183f, 0.132f }; bev = 0.0030f; grain = 1; break;  // side / back boards
+        case 4: tone = { 0.360f, 0.292f, 0.215f }; bev = 0.0022f; grain = 2; break;  // pegs
+        case 5: tone = { 0.250f, 0.193f, 0.140f }; bev = 0.0048f; grain = (dx >= dz) ? 0 : 3; break; // cap rails
+        default: tone = { 0.226f, 0.174f, 0.124f }; bev = 0.0030f; grain = (dx >= dz) ? 0 : 3; break; // cleats
+    }
+    // deterministic per-board variation from the box placement + kind
+    uint32_t hsh = (uint32_t)(int)(b.x0 * 7919.0f) * 0x9E3779B1u
+                 ^ (uint32_t)(int)(b.y0 * 104729.0f) * 0x85EBCA77u
+                 ^ (uint32_t)(int)(b.z0 * 1299709.0f) * 0xC2B2AE3Du
+                 ^ (uint32_t)(kind + 1) * 0x27D4EB2Fu;
+    float rnd = rackHash(hsh);
+    float rnd2 = rackHash(hsh ^ 0x68E31DA4u);
+    float rnd3 = rackHash(hsh + 0x51ED270Bu);
+    const float shade = 0.84f + 0.30f * rnd;
+    const XMFLOAT4 tint{ tone.x * shade, tone.y * shade * (0.95f + 0.10f * rnd2), tone.z * shade * (0.92f + 0.14f * rnd3), (float)kind };
+    const float T = 2.6f;                // wood tile ~0.385 m
+    const float ou = rnd2 * 17.3f, ov = rnd3 * 11.7f;
+    const float r = std::min(bev, 0.45f * std::min(dx, std::min(dy, dz)));
+
+    struct UvMap { float ux, uy, uz, vx, vy, vz; int mode; };
+    // UV frame of the six axis-aligned faces for the board's grain direction:
+    // U runs across the grain, V along it (barewood's fibres follow texture V).
+    auto mapFor = [&](int axis) -> UvMap {
+        if (grain == 0) {                                   // long along X
+            if (axis == 2) return { 0,1,0,  1,0,0,  0 };    // ±Z: across Y, along X
+            if (axis == 1) return { 0,0,1,  1,0,0,  0 };    // ±Y: across Z, along X
+            return { 0,1,0,  0,0,1,  2 };                   // ±X: end grain
         }
+        if (grain == 1) {                                   // long along Y
+            if (axis == 0) return { 0,0,1,  0,1,0,  1 };    // ±X: across Z, along Y
+            if (axis == 2) return { 1,0,0,  0,1,0,  1 };    // ±Z: across X, along Y
+            return { 1,0,0,  0,0,1,  2 };                   // ±Y: end grain
+        }
+        if (grain == 3) {                                   // long along Z
+            if (axis == 1) return { 1,0,0,  0,0,1,  3 };    // ±Y: across X, along Z
+            if (axis == 0) return { 0,1,0,  0,0,1,  3 };    // ±X: across Y, along Z
+            return { 1,0,0,  0,1,0,  2 };                   // ±Z: end grain
+        }
+        if (axis == 2) return { 1,0,0,  0,1,0,  2 };        // pegs: end grain everywhere
+        if (axis == 0) return { 0,0,1,  0,1,0,  2 };
+        return { 1,0,0,  0,0,1,  2 };
     };
-    // +Z / -Z faces (u along X, v along Y)
-    quad({ x0,y0,z1 }, { x1,y0,z1 }, { x1,y1,z1 }, { x0,y1,z1 }, { 0,0,1 }, { x0 * T,y0 * T }, { x1 * T,y0 * T }, { x1 * T,y1 * T }, { x0 * T,y1 * T });
-    quad({ x1,y0,z0 }, { x0,y0,z0 }, { x0,y1,z0 }, { x1,y1,z0 }, { 0,0,-1 }, { x1 * T,y0 * T }, { x0 * T,y0 * T }, { x0 * T,y1 * T }, { x1 * T,y1 * T });
-    // +X / -X faces (u along Z, v along Y)
-    quad({ x1,y0,z1 }, { x1,y0,z0 }, { x1,y1,z0 }, { x1,y1,z1 }, { 1,0,0 }, { z1 * T,y0 * T }, { z0 * T,y0 * T }, { z0 * T,y1 * T }, { z1 * T,y1 * T });
-    quad({ x0,y0,z0 }, { x0,y0,z1 }, { x0,y1,z1 }, { x0,y1,z0 }, { -1,0,0 }, { z0 * T,y0 * T }, { z1 * T,y0 * T }, { z1 * T,y1 * T }, { z0 * T,y1 * T });
-    // +Y / -Y faces (u along X, v along Z)
-    quad({ x0,y1,z1 }, { x1,y1,z1 }, { x1,y1,z0 }, { x0,y1,z0 }, { 0,1,0 }, { x0 * T,z1 * T }, { x1 * T,z1 * T }, { x1 * T,z0 * T }, { x0 * T,z0 * T });
-    quad({ x0,y0,z0 }, { x1,y0,z0 }, { x1,y0,z1 }, { x0,y0,z1 }, { 0,-1,0 }, { x0 * T,z0 * T }, { x1 * T,z0 * T }, { x1 * T,z1 * T }, { x0 * T,z1 * T });
+    int w = 0;
+    auto vert = [&](XMFLOAT3 P, XMFLOAT3 N, const UvMap& m, float edge) {
+        RackVertex& v = out[w++];
+        v.p = P; v.n = N; v.tint = tint;
+        if (grain == 2) {
+            // pegs: UVs are centred on the box so the end-grain growth rings in RackPS
+            // radiate from the peg's own axis, not from a random tile corner.
+            const float ccx = 0.5f * (x0 + x1), ccy = 0.5f * (y0 + y1), ccz = 0.5f * (z0 + z1);
+            const float cu = P.x * m.ux + P.y * m.uy + P.z * m.uz - (ccx * m.ux + ccy * m.uy + ccz * m.uz);
+            const float cv = P.x * m.vx + P.y * m.vy + P.z * m.vz - (ccx * m.vx + ccy * m.vy + ccz * m.vz);
+            v.uv = XMFLOAT2{ cu * T + 0.5f, cv * T + 0.5f };
+        } else {
+            v.uv = XMFLOAT2{ (P.x * m.ux + P.y * m.uy + P.z * m.uz) * T + ou,
+                             (P.x * m.vx + P.y * m.vy + P.z * m.vz) * T + ov };
+        }
+        v.attr = XMFLOAT4{ edge, (float)m.mode, rnd, 1.0f };
+    };
+    auto quad = [&](XMFLOAT3 p0, XMFLOAT3 p1, XMFLOAT3 p2, XMFLOAT3 p3, XMFLOAT3 n, const UvMap& m, float edge) {
+        vert(p0, n, m, edge); vert(p1, n, m, edge); vert(p2, n, m, edge);
+        vert(p0, n, m, edge); vert(p2, n, m, edge); vert(p3, n, m, edge);
+    };
+    auto tri = [&](XMFLOAT3 p0, XMFLOAT3 p1, XMFLOAT3 p2, XMFLOAT3 n, const UvMap& m, float edge) {
+        vert(p0, n, m, edge); vert(p1, n, m, edge); vert(p2, n, m, edge);
+    };
+
+    // ---- six inset faces ---------------------------------------------------------
+    const UvMap mX = mapFor(0), mY = mapFor(1), mZ = mapFor(2);
+    quad({ x0 + r, y0 + r, z1 }, { x1 - r, y0 + r, z1 }, { x1 - r, y1 - r, z1 }, { x0 + r, y1 - r, z1 }, { 0,0,1 }, mZ, 0.0f);
+    quad({ x1 - r, y0 + r, z0 }, { x0 + r, y0 + r, z0 }, { x0 + r, y1 - r, z0 }, { x1 - r, y1 - r, z0 }, { 0,0,-1 }, mZ, 0.0f);
+    quad({ x1, y0 + r, z1 - r }, { x1, y0 + r, z0 + r }, { x1, y1 - r, z0 + r }, { x1, y1 - r, z1 - r }, { 1,0,0 }, mX, 0.0f);
+    quad({ x0, y0 + r, z0 + r }, { x0, y0 + r, z1 - r }, { x0, y1 - r, z1 - r }, { x0, y1 - r, z0 + r }, { -1,0,0 }, mX, 0.0f);
+    quad({ x0 + r, y1, z1 - r }, { x1 - r, y1, z1 - r }, { x1 - r, y1, z0 + r }, { x0 + r, y1, z0 + r }, { 0,1,0 }, mY, 0.0f);
+    quad({ x0 + r, y0, z0 + r }, { x1 - r, y0, z0 + r }, { x1 - r, y0, z1 - r }, { x0 + r, y0, z1 - r }, { 0,-1,0 }, mY, 0.0f);
+
+    // ---- 4 chamfer strips parallel to X (edge wear = 1) ----------------------------
+    for (int syi = -1; syi <= 1; syi += 2) for (int szi = -1; szi <= 1; szi += 2) {
+        const float sy = (float)syi, sz = (float)szi;
+        const float yE = sy > 0 ? y1 : y0, zE = sz > 0 ? z1 : z0;
+        const float yIn = sy > 0 ? y1 - r : y0 + r, zIn = sz > 0 ? z1 - r : z0 + r;
+        UvMap m{ 0, sy, sz, 1, 0, 0, (grain == 0) ? 0 : 2 };
+        XMFLOAT3 n = { 0, sy, sz };
+        quad({ x0 + r, yIn, zE }, { x1 - r, yIn, zE }, { x1 - r, yE, zIn }, { x0 + r, yE, zIn }, n, m, 1.0f);
+    }
+    // ---- 4 chamfer strips parallel to Y --------------------------------------------
+    for (int sxi = -1; sxi <= 1; sxi += 2) for (int szi = -1; szi <= 1; szi += 2) {
+        const float sx = (float)sxi, sz = (float)szi;
+        const float xE = sx > 0 ? x1 : x0, zE = sz > 0 ? z1 : z0;
+        const float xIn = sx > 0 ? x1 - r : x0 + r, zIn = sz > 0 ? z1 - r : z0 + r;
+        UvMap m{ sx, 0, sz, 0, 1, 0, (grain == 1) ? 1 : 2 };
+        XMFLOAT3 n = { sx, 0, sz };
+        quad({ xIn, y0 + r, zE }, { xIn, y1 - r, zE }, { xE, y1 - r, zIn }, { xE, y0 + r, zIn }, n, m, 1.0f);
+    }
+    // ---- 4 chamfer strips parallel to Z --------------------------------------------
+    for (int sxi = -1; sxi <= 1; sxi += 2) for (int syi = -1; syi <= 1; syi += 2) {
+        const float sx = (float)sxi, sy = (float)syi;
+        const float xE = sx > 0 ? x1 : x0, yE = sy > 0 ? y1 : y0;
+        const float xIn = sx > 0 ? x1 - r : x0 + r, yIn = sy > 0 ? y1 - r : y0 + r;
+        UvMap m{ sx, sy, 0, 0, 0, 1, (grain == 3) ? 3 : 2 };
+        XMFLOAT3 n = { sx, sy, 0 };
+        quad({ xIn, yE, z0 + r }, { xIn, yE, z1 - r }, { xE, yIn, z1 - r }, { xE, yIn, z0 + r }, n, m, 1.0f);
+    }
+    // ---- 8 rounded corner triangles -------------------------------------------------
+    for (int sxi = -1; sxi <= 1; sxi += 2) for (int syi = -1; syi <= 1; syi += 2) for (int szi = -1; szi <= 1; szi += 2) {
+        const float sx = (float)sxi, sy = (float)syi, sz = (float)szi;
+        const float xE = sx > 0 ? x1 : x0, yE = sy > 0 ? y1 : y0, zE = sz > 0 ? z1 : z0;
+        const float xIn = sx > 0 ? x1 - r : x0 + r, yIn = sy > 0 ? y1 - r : y0 + r, zIn = sz > 0 ? z1 - r : z0 + r;
+        UvMap m{ sx, 0, 0, 0, sy, 0, 2 };
+        XMFLOAT3 n = { sx, sy, sz };
+        tri({ xE, yIn, zIn }, { xIn, yE, zIn }, { xIn, yIn, zE }, n, m, 1.0f);
+    }
 }
 
 } // namespace
@@ -904,8 +1019,9 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         { "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT, 0, (UINT)offsetof(RackVertex, n), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    0, (UINT)offsetof(RackVertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, (UINT)offsetof(RackVertex, tint), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, (UINT)offsetof(RackVertex, attr), D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    check(device_->CreateInputLayout(ril, 4, rackVsBlob->GetBufferPointer(), rackVsBlob->GetBufferSize(), &rackLayout_), "CreateInputLayout(rack)");
+    check(device_->CreateInputLayout(ril, 5, rackVsBlob->GetBufferPointer(), rackVsBlob->GetBufferSize(), &rackLayout_), "CreateInputLayout(rack)");
 
     // ---- static states ------------------------------------------------------------
     D3D11_RASTERIZER_DESC rd{};
@@ -980,7 +1096,7 @@ void FinalRenderer::init(IWICImagingFactory* wic, const FinalRendererConfig& cfg
         D3D11_SUBRESOURCE_DATA dcdInit{}; dcdInit.pSysMem = slotData;
         check(device_->CreateBuffer(&dcd, &dcdInit, &drawCB_[bi]), "CreateBuffer(draw CB)");
     }
-    D3D11_BUFFER_DESC rbd{}; rbd.ByteWidth = (UINT)(kFinalMaxRackBoxes * 36 * sizeof(RackVertex));
+    D3D11_BUFFER_DESC rbd{}; rbd.ByteWidth = (UINT)(kFinalMaxRackBoxes * kRackVertsPerBox * sizeof(RackVertex));
     rbd.Usage = D3D11_USAGE_DYNAMIC; rbd.BindFlags = D3D11_BIND_VERTEX_BUFFER; rbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     check(device_->CreateBuffer(&rbd, nullptr, &rackVB_), "CreateBuffer(rack VB)");
     {
@@ -1520,12 +1636,31 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
         data.bodyFuelInfo[i] = (i < nb) ? st.bodyFuelInfo[i] : XMFLOAT4{ 0, 0, 0, 0 };
         for (int k = 0; k < kFinalContactsPerBody; ++k)
             data.bodyContact[i * kFinalContactsPerBody + k] = (i < nb) ? st.bodyContact[i * kFinalContactsPerBody + k] : XMFLOAT4{ 0, 0, 0, 0 };
+        // [stage9-char] per-contact hotness / kind / weight / partner -> GPU
+        for (int k = 0; k < kFinalContactsPerBody; ++k)
+            data.bodyContactHeat[i * kFinalContactsPerBody + k] = (i < nb) ? st.bodyContactHeat[i * kFinalContactsPerBody + k] : XMFLOAT4{ 0, 2, 0, 0 };
     }
     // stage4: every live body is drawn from its simulated pose.  The held log
     // is one of these instances (pose.w = 1); there is no extra aim-only ghost.
     for (int i = 0; i < kFinalMaxFlames; ++i) {
         data.flamePos[i] = (i < nf) ? st.flamePos[i] : XMFLOAT4{ 0, 0, 0, 0 };
         data.flameData[i] = (i < nf) ? st.flameData[i] : XMFLOAT4{ 0, 0, 0, 0 };
+    }
+    // [stage9-char] Optional diagnostic frame dump for the mask / contact-
+    // correlation metrics (FIRELIGHT_FRAME_DUMP=<path>): header {magic, cb bytes,
+    // width, height} + the exact FinalFrameCB that is about to be uploaded.
+    // Off by default; deterministic; never read by gameplay.
+    if (const char* dumpPath = std::getenv("FIRELIGHT_FRAME_DUMP")) {
+        if (dumpPath[0] != 0) {
+            std::ofstream df(dumpPath, std::ios::binary | std::ios::trunc);
+            if (df) {
+                const std::uint32_t hdr[4] = { 0x39434841u, (std::uint32_t)sizeof(FinalFrameCB),
+                                               (std::uint32_t)width_, (std::uint32_t)height_ };
+                df.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+                df.write(reinterpret_cast<const char*>(&data), sizeof(data));
+                df.flush();
+            }
+        }
     }
     auto uploadFrame = [&](float kind, float bg) {
         data.misc.z = kind;
@@ -2173,7 +2308,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             D3D11_MAPPED_SUBRESOURCE rm{};
             check(ctx_->Map(rackVB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &rm), "Map(rack VB)");
             RackVertex* rv = (RackVertex*)rm.pData;
-            for (int b = 0; b < nboxes; ++b) buildRackVertices(st.rackBoxes[b], rv + (size_t)b * 36);
+            for (int b = 0; b < nboxes; ++b) buildRackVertices(st.rackBoxes[b], rv + (size_t)b * kRackVertsPerBox);
             ctx_->Unmap(rackVB_.Get(), 0);
             Material* mat = materialFor("log_barewood");
             ID3D11ShaderResourceView* rsrvs[6] = { mat->albedo.Get(), mat->normal.Get(), mat->rough.Get(), mat->ao.Get(), charSrv_.Get(), ashSrv_.Get() };
@@ -2186,7 +2321,7 @@ void FinalRenderer::renderInternal(const GameRenderState& st, bool live, const s
             ctx_->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
             ctx_->VSSetShader(rackVS_.Get(), nullptr, 0);
             ctx_->PSSetShader(rackPS_.Get(), nullptr, 0);
-            ctx_->Draw((UINT)(nboxes * 36), 0);
+            ctx_->Draw((UINT)(nboxes * kRackVertsPerBox), 0);
         }
         ID3D11ShaderResourceView* nulls[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
         ctx_->PSSetShaderResources(0, 6, nulls);

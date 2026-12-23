@@ -1,6 +1,6 @@
 # Firelight architecture
 
-This document describes the v0.1 (Stage VIII “Rekindle”) codebase in the public
+This document describes the v0.1 (Stage IX “Rekindle”) codebase in the public
 repository. It is deliberately concrete: when code and prose disagree, the
 source is authoritative and this document should be fixed in the same PR.
 
@@ -222,8 +222,8 @@ It owns:
   - `obj/embedded_assets.rc`: `101 RCDATA "assets.pak"`;
   - `obj/embedded_pack_id.h`: pack SHA-256, file count, payload bytes, resource id;
   - informational manifest/files list in `obj/generated/`.
-  No timestamps enter the archive. v0.1 produces 54 files, 94,597,933 payload
-  bytes, pack SHA-256 `17e751eed5348c2bcf2f0f1c40057af5e1bb338b5c6eeffa876f620f50f84f37`.
+  No timestamps enter the archive. v0.1 produces 54 files, 94,614,439 payload
+  bytes, pack SHA-256 `0b28866ec263dc5b9ef00e635911766f4dbf1aae182c9541205efe6e6d0087b3`.
 - **Build (`build.ps1`):** uses `vswhere.exe` to find the latest VS installation
   with the x64 C++ tools, imports `vcvars64.bat`, compiles `stage4_physics.cpp`
   with Jolt defines, runs the Python packer, compiles the resource with `rc.exe`,

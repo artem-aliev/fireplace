@@ -48,6 +48,77 @@ constexpr int kMaxContactConstraints = 1024;
 // kShapeNeverBuilt only marks "no shape replaced yet" in the per-log record.
 constexpr std::uint64_t kShapeNeverBuilt = std::numeric_limits<std::uint64_t>::max();
 
+// [stage9-collapse] Ember/char material at the final stage (applied stage 20).
+// Values chosen for charred wood -> porous coal: friction ~0.95 (rough char on
+// char / stone), internal damping that kills a clod's residual roll in a few
+// tenths of a second, and a speed ceiling that keeps a squeezed crumb from
+// being catapulted.  The energy that cannot go into rigid-body velocity is
+// what crumbles the clod in reality (we do not simulate fracture).
+constexpr float kEmberFriction = 0.95f;
+constexpr float kEmberLinearDamping = 1.50f;
+constexpr float kEmberAngularDamping = 4.00f;
+constexpr float kEmberMaxLinearSpeed = 1.2f;
+constexpr float kEmberMaxAngularSpeed = 6.0f;
+// [stage9-collapse] First applied stage whose at-rest, hearth-anchored clods
+// are fused into the ash bed.  Stage 18 is reached at ~485 s of the 600 s burn
+// (visually: thin glowing ember/coal clods).  The clod is unfused again for the
+// duration of each later staged hull rebuild so it can follow the shrinking
+// hull down under gravity, then re-fuses as soon as it is asleep and anchored.
+constexpr int kEmberFuseMinStage = 18;
+// [stage9-collapse] First applied stage at which the burning material starts to
+// depart from the fresh-wood values (stage 10 = halfway through the 600 s burn,
+// ~217 s).  Stages 0..10 return the stage-8 material bit-exactly, so the whole
+// pile physics before the onset is unchanged from stage8-jitterfix.
+constexpr int kEmberMaterialOnsetStage = 10;
+
+// Jolt default restitution combine is max(e1, e2); with a stage-dependent
+// restitution that would let a fresh log (0.02) or the static stone (0.02)
+// re-introduce elasticity into every contact with a coal lump (0.0).  MIN
+// makes the more charred body decisive.  Fresh-fresh pairs keep 0.02.
+float CombineRestitutionMin(const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &)
+{
+    return std::max(0.0f, std::min(inBody1.GetRestitution(), inBody2.GetRestitution()));
+}
+
+// Smoothstep helper for the late-stage speed ceiling (0 below edge0, 1 at edge1).
+float smoothStep(float edge0, float edge1, float x)
+{
+    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Pure material policy for one APPLIED burn stage, based on the world's fresh
+// material defaults.  u=0 (fresh wood) reproduces them bit-exactly; the curves
+// blend to the ember values at u=1.
+BurnMaterial burnMaterialPolicy(const WorldConfig &cfg, int stage)
+{
+    const int s = stage < 0 ? 0 : (stage > kBurnStageCount ? kBurnStageCount : stage);
+    const float u = static_cast<float>(s) / static_cast<float>(kBurnStageCount);
+    BurnMaterial m;
+    // The first half of the burn (wood logs, stages 0..kEmberMaterialOnsetStage)
+    // keeps the stage-8 material values BIT-EXACTLY: early staged collapses are
+    // then identical to stage8-jitterfix (its jitter telemetry is reproduced
+    // up to the onset).  The char -> ember material transition runs over the
+    // second half, t = 0 at the onset stage, t = 1 at the final coal lump.
+    const float t = static_cast<float>(s - kEmberMaterialOnsetStage) /
+                    static_cast<float>(kBurnStageCount - kEmberMaterialOnsetStage);
+    const float tc = std::clamp(t, 0.0f, 1.0f);
+    const float dry = 1.0f - tc;
+    m.restitution = std::max(0.0f, cfg.restitution) * dry * dry;
+    m.friction = cfg.friction + (std::max(cfg.friction, kEmberFriction) - cfg.friction) * tc * tc;
+    m.linearDamping = cfg.linearDamping + (std::max(cfg.linearDamping, kEmberLinearDamping) - cfg.linearDamping) * tc * tc * tc;
+    m.angularDamping = cfg.angularDamping + (std::max(cfg.angularDamping, kEmberAngularDamping) - cfg.angularDamping) * tc * tc * tc;
+    // Late-stage speed ceiling: no effect until t = 0.75 (stage 17..18), then
+    // ramps smoothly to the ember ceiling; it bounds a squeezed crumb's escape
+    // speed without limiting a log's normal gravity settling.
+    const float sstep = smoothStep(0.75f, 1.0f, tc);
+    const float linCap = std::min(cfg.maxBodyLinearSpeed, kEmberMaxLinearSpeed);
+    m.maxLinearVelocity = cfg.maxBodyLinearSpeed + (linCap - cfg.maxBodyLinearSpeed) * sstep;
+    const float angCap = std::min(cfg.maxBodyAngularSpeed, kEmberMaxAngularSpeed);
+    m.maxAngularVelocity = cfg.maxBodyAngularSpeed + (angCap - cfg.maxBodyAngularSpeed) * sstep;
+    return m;
+}
+
 // ---------------------------------------------------------------------------
 // Jolt process-wide registration (reference counted so multiple World objects
 // can coexist; e.g. the determinism test runs two worlds side by side).
@@ -523,6 +594,12 @@ struct LogRecord {
     float radialScale = 1.0f;     // applied body-local X/Z scale (visual + collider)
     std::uint64_t lastShapeStep = kShapeNeverBuilt;
     std::uint64_t shapeRevision = 0;
+    // [stage9-collapse] fused ember state + last observed real Jolt contacts
+    bool fused = false;                  // stage-20 lump switched to EMotionType::Static (terminal)
+    std::uint64_t fusedStep = kShapeNeverBuilt;
+    std::uint32_t lastContactLogMask = 0; // bit (otherId-1): last observed contact with another log
+    bool lastContactStatic = false;       // last observed contact with static scene geometry
+    bool lastContactObserved = false;     // at least one contact event in its last active step
 };
 
 // Build the log's convex hull from the real split-mesh extreme vertices with
@@ -586,6 +663,8 @@ struct World::Impl {
     std::uint64_t stepIndexValue = 0;
     std::uint64_t pickupSerialValue = 0;
     std::uint64_t shapeRebuildCount = 0;   // [stage8-burnfix] total hull rebuilds
+    std::uint64_t fusedCount = 0;          // [stage9-collapse] consumed lumps fused into the ash bed
+    std::uint32_t activeBeforeUpdate = 0;  // [stage9-collapse] bit mask: logs active when the last Update started
     std::string error;
     bool initOk = false;
     bool initialized = false;
@@ -958,6 +1037,11 @@ struct World::Impl {
         settings.mConstraintWarmStart = true;
         physics.SetPhysicsSettings(settings);
         physics.SetContactListener(&contactCollector);
+        // [stage9-collapse] Restitution combines as MIN(e1, e2) instead of Jolt's
+        // default MAX: the more charred body decides how elastic a contact is,
+        // so fresh wood / the stone hearth can no longer re-introduce 0.02 into
+        // a log-on-coal contact.  Fresh-fresh contacts keep 0.02 unchanged.
+        physics.SetCombineRestitution(&CombineRestitutionMin);
 
         buildStaticGeometry();
         if (!error.empty())
@@ -1011,6 +1095,19 @@ struct World::Impl {
             setError(std::string("burn hull produced invalid mass for ") + rec.label);
             return false;
         }
+        // [stage9-collapse] A fused clod is temporarily released to Dynamic for
+        // its next staged collapse: gravity must be able to re-seat it on the
+        // smaller hull (it re-fuses below once asleep + anchored again).  A
+        // fused clod is never moved by code; only its motion type changes.
+        if (rec.fused) {
+            bodyInterface->SetMotionType(rec.body, EMotionType::Dynamic, EActivation::Activate);
+            rec.fused = false;
+            if (fusedCount > 0)
+                --fusedCount;
+            rec.lastContactLogMask = 0;
+            rec.lastContactStatic = false;
+            rec.lastContactObserved = false;
+        }
         // SetShape keeps the shape-origin pose, invalidates the contact cache of
         // the body (old manifolds are discarded; new hull contacts are computed
         // in the following Update) and notifies the broadphase AABB.
@@ -1029,6 +1126,18 @@ struct World::Impl {
             MassProperties props = shape->GetMassProperties();
             props.ScaleToMass(mass);
             mp->SetMassProperties(mp->GetAllowedDOFs(), props);
+            // [stage9-collapse] Burn-dependent contact material, written inside
+            // the SAME body lock as the staged hull rebuild (this body was just
+            // activated by SetShape, and SetShape invalidated its contact cache,
+            // so the very next Update solves with the new values).  Between
+            // stages nothing is written: no extra wake-ups, no per-step writes.
+            const BurnMaterial mat = burnMaterialPolicy(cfg, stage);
+            body.SetRestitution(mat.restitution);
+            body.SetFriction(mat.friction);
+            mp->SetLinearDamping(mat.linearDamping);
+            mp->SetAngularDamping(mat.angularDamping);
+            mp->SetMaxLinearVelocity(mat.maxLinearVelocity);
+            mp->SetMaxAngularVelocity(mat.maxAngularVelocity);
         }
         rec.volume = volume;
         rec.mass = mass;
@@ -1040,6 +1149,73 @@ struct World::Impl {
         ++rec.shapeRevision;
         ++shapeRebuildCount;
         return true;
+    }
+
+    // [stage9-collapse] Record, per log, WHICH bodies it really touched while it
+    // was active.  Needed only by the fused-ember anchor test: Jolt stops
+    // sending contact callbacks once a pair sleeps, so the last active step's
+    // contacts are the evidence that a sleeping lump still has real support.
+    void noteContacts()
+    {
+        for (const Contact &c : contacts) {
+            auto note = [&](std::uint32_t self, std::uint32_t other) {
+                LogRecord *r = findLog(self);
+                if (r == nullptr)
+                    return;
+                if (other >= 1u && other <= 15u) {
+                    if (other != self)
+                        r->lastContactLogMask |= (1u << (other - 1u));
+                } else if (other >= kStaticBodyIdBase) {
+                    r->lastContactStatic = true;
+                }
+                r->lastContactObserved = true;
+            };
+            note(c.bodyA, c.bodyB);
+            note(c.bodyB, c.bodyA);
+        }
+    }
+
+    // [stage9-collapse] Fuse consumed (stage 20) lumps into the ash bed once
+    // they are at rest AND anchored to the hearth: they touch static scene
+    // geometry directly, or another lump that is already fused.  A consumed
+    // lump resting only on a still-burning log stays dynamic, so it cannot
+    // float in the air while that log keeps shrinking underneath it.
+    void fuseAnchoredEmbers()
+    {
+        for (std::uint32_t id : order) {
+            LogRecord *r = findLog(id);
+            if (r == nullptr || r->fused || r->held || !r->inWorld)
+                continue;
+            if (r->burnStage < kEmberFuseMinStage)
+                continue;
+            if (bodyInterface->IsActive(r->body))
+                continue;                             // only a clod at rest is fused
+            if (!r->lastContactObserved)
+                continue;                             // no support evidence
+            bool anchored = r->lastContactStatic;
+            if (!anchored) {
+                for (std::uint32_t otherId : order) {
+                    if (otherId == id)
+                        continue;
+                    const LogRecord *other = findLog(otherId);
+                    if (other == nullptr || !other->fused)
+                        continue;
+                    if (r->lastContactLogMask & (1u << (otherId - 1u))) {
+                        anchored = true;
+                        break;
+                    }
+                }
+            }
+            if (!anchored)
+                continue;
+            // Same convex hull, same pose, same layer; only the motion type
+            // changes.  SetMotionType(Static, DontActivate) zeroes the velocities
+            // and keeps the body asleep: no wake, no teleport, nothing to settle.
+            bodyInterface->SetMotionType(r->body, EMotionType::Static, EActivation::DontActivate);
+            r->fused = true;
+            r->fusedStep = stepIndexValue;
+            ++fusedCount;
+        }
     }
 
     float computeJitterYaw(std::uint64_t serial, std::uint32_t id) const
@@ -1310,6 +1486,52 @@ float World::burnStageProgress(int stage) noexcept
     return std::pow(f, 1.0f / 0.85f);
 }
 
+BurnMaterial World::burnMaterialForStage(int stage) noexcept
+{
+    return burnMaterialPolicy(WorldConfig{}, stage);
+}
+
+bool World::logMaterial(std::uint32_t logId, BurnMaterial &out) const noexcept
+{
+    if (!impl_)
+        return false;
+    const LogRecord *rec = impl_->findLog(logId);
+    if (rec == nullptr)
+        return false;
+    BodyLockRead lock(impl_->physics.GetBodyLockInterface(), rec->body);
+    if (!lock.Succeeded())
+        return false;
+    const Body &body = lock.GetBody();
+    out.restitution = body.GetRestitution();
+    out.friction = body.GetFriction();
+    const MotionProperties *mp = body.GetMotionProperties();
+    if (mp == nullptr) {
+        out.linearDamping = 0.0f;
+        out.angularDamping = 0.0f;
+        out.maxLinearVelocity = 0.0f;
+        out.maxAngularVelocity = 0.0f;
+        return true;
+    }
+    out.linearDamping = mp->GetLinearDamping();
+    out.angularDamping = mp->GetAngularDamping();
+    out.maxLinearVelocity = mp->GetMaxLinearVelocity();
+    out.maxAngularVelocity = mp->GetMaxAngularVelocity();
+    return true;
+}
+
+bool World::logIsFused(std::uint32_t logId) const noexcept
+{
+    if (!impl_)
+        return false;
+    const LogRecord *rec = impl_->findLog(logId);
+    return rec != nullptr && rec->fused;
+}
+
+std::uint32_t World::fusedLogCount() const noexcept
+{
+    return impl_ ? static_cast<std::uint32_t>(impl_->fusedCount) : 0u;
+}
+
 bool World::setLogBurn(std::uint32_t logId, float consumed)
 {
     if (!impl_)
@@ -1433,6 +1655,25 @@ bool World::step()
     impl_->error.clear();
     impl_->contactCollector.clear();
     impl_->contacts.clear();
+    // [stage9-collapse] Forget last step's contact evidence for bodies that are
+    // awake now: only the contacts observed in THIS Update count for them.
+    // Sleeping bodies keep the evidence of the last step they were awake in
+    // (Jolt stops sending callbacks once a pair is asleep).
+    {
+        std::uint32_t awakeMask = 0;
+        for (std::size_t i = 0; i < impl_->order.size(); ++i) {
+            LogRecord *rec = impl_->findLog(impl_->order[i]);
+            if (rec == nullptr || rec->held || !rec->inWorld)
+                continue;
+            if (impl_->bodyInterface->IsActive(rec->body)) {
+                awakeMask |= (1u << i);
+                rec->lastContactLogMask = 0;
+                rec->lastContactStatic = false;
+                rec->lastContactObserved = false;
+            }
+        }
+        impl_->activeBeforeUpdate = awakeMask;
+    }
     const EPhysicsUpdateError updateError =
         impl_->physics.Update(impl_->cfg.fixedDt, 1, &impl_->tempAllocator, &impl_->jobSystem);
     if (updateError != EPhysicsUpdateError::None) {
@@ -1442,6 +1683,8 @@ bool World::step()
     }
     impl_->contacts = impl_->contactCollector.takeSorted();
     ++impl_->stepIndexValue;
+    impl_->noteContacts();
+    impl_->fuseAnchoredEmbers();
     StepStats stats;
     stats.stepIndex = impl_->stepIndexValue;
     for (std::uint32_t id : impl_->order) {

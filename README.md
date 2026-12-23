@@ -20,7 +20,7 @@ It is built as one portable executable from **C++20, Direct3D 11, HLSL, and Jolt
 
 ### Prototype status
 
-**v0.1 — Stage VIII “Rekindle” — is a playable prototype, not a finished photorealistic fireplace.** The full game loop works and is tested: pick, aim, throw, collide, ignite, burn, refuel, rekindle, reset. The visuals are a carefully layered procedural approximation with scanned-material detail, not a path-traced or film-grade simulation. In particular:
+**v0.1 — Stage IX “Rekindle” — is a playable prototype, not a finished photorealistic fireplace.** The full game loop works and is tested: pick, aim, throw, collide, ignite, burn, refuel, rekindle, reset. The visuals are a carefully layered procedural approximation with scanned-material detail, not a path-traced or film-grade simulation. In particular:
 
 - **Shrink-to-lump, not fracture.** Each burning log stays one convex rigid body. Its mesh and Jolt hull shrink together along a deterministic affine curve (`World::burnDeformFor`) and end as a small charred lump (about 42% of its length and 30% of its radius, ~3.8% of its volume). The late ember bed reads as low charcoal remnants, not thousands of loose fragments or a soft ash mound.
 - **The burn curve is a heuristic**, keyed to per-log burn progress. Mass follows the remaining hull volume at constant density. It is not a combustion-chemistry or fracture solver.
@@ -160,7 +160,7 @@ Expected outputs:
 | `obj/embedded_pack_id.h`, `obj/embedded_assets.rc` | Generated pack hash header and Windows resource |
 | `obj/generated/pack-manifest.json`, `obj/generated/embedded-files.txt` | Informational per-file hashes and counts |
 
-The packer is deterministic. For v0.1 it must print `PACK_SHA256=17e751eed5348c2bcf2f0f1c40057af5e1bb338b5c6eeffa876f620f50f84f37` and pack 54 files / 94,597,933 payload bytes. `src/firelight_render.hlsl`, `src/log_burn_char.hlsl`, and `src/contact_fire.hlsl`, plus every runtime file's checksum, are pinned in [`artifacts/runtime-bundle.json`](artifacts/runtime-bundle.json) and checked by [`scripts/pack_assets.py`](scripts/pack_assets.py). Deliberate shader changes require updating both places. MSVC binaries are not claimed to be bit-for-bit reproducible across rebuilds: linker timestamps and compiler-generated anonymous-namespace RTTI tags can differ while the embedded pack, tests, and rendered PNG output remain identical.
+The packer is deterministic. For v0.1 it must print `PACK_SHA256=0b28866ec263dc5b9ef00e635911766f4dbf1aae182c9541205efe6e6d0087b3` and pack 54 files / 94,614,439 payload bytes. `src/firelight_render.hlsl`, `src/log_burn_char.hlsl`, and `src/contact_fire.hlsl`, plus every runtime file's checksum, are pinned in [`artifacts/runtime-bundle.json`](artifacts/runtime-bundle.json) and checked by [`scripts/pack_assets.py`](scripts/pack_assets.py). Deliberate shader changes require updating both places. MSVC binaries are not claimed to be bit-for-bit reproducible across rebuilds: linker timestamps and compiler-generated anonymous-namespace RTTI tags can differ while the embedded pack, tests, and rendered PNG output remain identical.
 
 ### Tests
 

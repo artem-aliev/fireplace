@@ -108,6 +108,12 @@ struct ThermalParams {
 struct ContactSource {
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float w = 0.0f;
+    // [stage9-char] partner body id (1..15 = log, 1001 floor, 1005 hearth slab,
+    // other = wall/rack) and the thermal hotness of this contact (0..1), derived
+    // from the same fire / ember-bed heat the contact-rooted flame tongues use.
+    // hotness is 0 for cold walls/racks and fades with a dying partner.
+    std::uint32_t other = 0;
+    float hot = 0.0f;
 };
 
 // Thermal state of one Jolt log (index = log id - 1, ids 1..15).
@@ -307,6 +313,7 @@ private:
     struct CachedContact { float x = 0, y = 0, z = 0, w = 0; std::uint32_t other = 0; };
     void RefreshContactCache();
     void UpdateThermal(double dtSim);
+    void UpdateContactHeat();        // [stage9-char] per-contact hotness for the char shader
     void UpdateEmbers(double dtSim);
     void EnrollLog(std::uint32_t id);
     void EnrollHearthLogs();

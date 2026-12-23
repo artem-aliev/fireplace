@@ -67,6 +67,11 @@ struct FLBInput {
     float  under;       // 0..1 WORLD-space underside factor of this pixel (1 = bottom)
     float  downN;       // 0..1 WORLD-space down-facing normal factor
     float  species;     // species tint index 0..6 (rounded; slight hue only)
+    // [stage9-char] hot-contact exposure 0..1 from the Jolt contact cache:
+    // sum of the real (hot) contact patches' seam + halo kernels around this
+    // pixel, broken up along the fibres.  0 = no hot contact reach, 1 = at a
+    // burning seam.  Filled by PSMain from gBodyContact * gBodyContactHeat.
+    float  charHeat;
 };
 
 struct FLBParams {
@@ -345,22 +350,56 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
     // so a fully converted log is char + ash everywhere, top included.
     float coupling = 0.26 + 1.58 * affinity + 0.62 * smoothstep(0.55, 1.0, progress);
     // b is a smooth conversion DOSE (0..1), not a hard binary front.
-    // [stage7-visual] Early visual char veil.  The physical burn clock now runs
-    // ~600 s (mechanics branch), so the old b = progress * coupling left the
-    // exposed top/cleaved faces pale cream for the first minutes while the heat
-    // HUD was already near 100 %.  Add a separate, FASTER visual char dose:
-    //   * t == 0 stays exactly the accepted fresh log (charVeil == 0);
-    //   * at t ~ 0.10 (60 s of 600) the veil is well underway: soot everywhere,
-    //     carbon already breaking through on exposed faces and ends;
-    //   * at t ~ 0.20-0.25 every exposed split face / end-grain disc is carbonised
-    //     (charVeil == 1), with contact roots/undersides/end grain leading.
-    // Ash and embers still key off the real conversion below, so the log gets
-    // darker first and only turns grey-white late.  This needs no core change.
-    float charVeil = smoothstep(0.015, 0.22, progress);
-    float veilDose = charVeil * (1.30 + 0.55 * affinity + 0.25 * (hot - 0.5)
-                               + 0.10 * (lobe - 0.5));
     float burnDose = progress * coupling * (0.90 + 0.20 * lobe);
-    float b = saturate(max(burnDose, veilDose) + 0.035 * (fine - 0.5));
+
+    // ---- [stage9-char] spatially varying early char front -------------------------
+    // The stage7 "char veil" (smoothstep(0.015, 0.22, progress) * a body-wide
+    // dose) carbonised EVERY pixel of a log by ~60 s: the pile turned into one
+    // uniform alligator-skin sheet while the real heat was still at the seams.
+    // It is replaced here by a FRONT that starts where the Jolt contacts are
+    // actually hot and creeps outward along the wood fibres:
+    //   * charHeat  (host, hot contact seam + halo kernels) is the ignition seed;
+    //   * held heat (world underside, down-facing faces, dry end grain) lets
+    //     those surfaces run ahead of the exposed tops at the same distance;
+    //   * charring advances like a diffusion front (pEff = 1-(1-p)^2.1, i.e.
+    //     fast at first, slowing as the skin thickens) so the early 20-180 s
+    //     window shows spreading islands instead of an all-over switch;
+    //   * fibre noise (long along the grain, fine across it) + isotropic
+    //     blotches make the front ragged: fingers and islands, never a ring;
+    //   * a wider, earlier TOAST front runs ahead of the char front and only
+    //     browns the wood (sootF), leaving scorched-brown patches between the
+    //     black charred seams until the front reaches them;
+    //   * late burn converges to the accepted full carbonisation through
+    //     burnDose (which is 1 at progress == 1 for every pixel).
+    // Pure function of the frame inputs: deterministic, no history buffers.
+    float charHeat = saturate(i.charHeat);
+    float held = saturate(0.36 * under + 0.12 * down + ((kind == 1) ? 0.18 : 0.0)) * heat;
+    float exposure = saturate(charHeat + held);
+    float pEff = 1.0 - pow(max(1.0 - progress, 0.0), 2.1);
+    float tChar = 0.012 + 0.800 * (1.0 - exposure);
+    // anisotropic fibre streaks (x long grain, yz fine), 3D blotches, fine mottle
+    float fibreA = flbFbm3(P * float3(11.0, 95.0, 95.0) + 2.1, seed + 131u, 3);
+    float fibreB = flbFbm3(P * float3(26.0, 230.0, 230.0) + 5.3, seed + 137u, 2);
+    float blotA = flbFbm3(P * float3(24.0, 27.0, 24.0) + 9.7, seed + 139u, 3);
+    float blotB = flbFbm3(P * float3(57.0, 64.0, 57.0) + 1.9, seed + 149u, 3);
+    float rag = (fibreA - 0.5) * 0.46 + (fibreB - 0.5) * 0.30
+              + (blotA - 0.5) * 0.36 + (blotB - 0.5) * 0.20;
+    tChar = clamp(tChar + rag * 0.86, 0.0, 0.95);
+    float charFront = smoothstep(tChar, tChar + 0.105, pEff);
+    float toastStart = tChar * 0.55 - 0.025;
+    float toastFront = smoothstep(toastStart, toastStart + 0.32, pEff);
+    float earlyGate = smoothstep(0.0, 0.015, progress);       // progress 0 == fresh log exactly
+    // fibre breakup of the char edge: a hot fibre core saturates before its walls
+    float charEdge = charFront * (0.84 + 0.10 * fibreA) + 0.05 * (blotB - 0.5) * charFront;
+    // Whole-log radiated-heat browning: independent of contact distance (the
+    // fire heats every exposed face), it turns the wood brown ahead of the
+    // contact-driven char front and saturates well below the char thresholds,
+    // so uncharred patches stay BROWN wood, not fresh pale wood, at 60-180 s.
+    float ovenGate = smoothstep(0.0, 0.26, progress);
+    float ovenDose = 0.29 * ovenGate * (0.80 + 0.20 * blotA) * (0.90 + 0.10 * fibreB);
+    float toastDose = max(0.30 * toastFront * (0.80 + 0.20 * fibreB), ovenDose);
+    float earlyDose = max(charEdge, toastDose) * earlyGate;
+    float b = saturate(max(burnDose, earlyDose) + 0.035 * (fine - 0.5));
 
     // ---- crack field (same geometry as the shared asset, per-species density) ------
     float dMain, dMacro, cell, cellMacro;
@@ -392,7 +431,11 @@ FLBResult flbEvaluate(FLBInput i, FLBParams p) {
     // stage masks: soft toast -> char bands (accepted round1), late ash rebuilt as plates
     float up = saturate(1.0 - 2.0 * down);                 // world top-facing
     float downF = saturate(1.0 - up);
-    float sootF = smoothstep(0.03, 0.27, b) * (0.50 + 0.50 * affinity);
+    // [stage9-char] the oven-browning dose above is no longer confined to the
+    // hot-contact lobes, so the browning response is lifted from (0.50 + 0.50*
+    // affinity) to (0.72 + 0.28*affinity): exposed top wood now turns a clear
+    // warm brown instead of staying pale cream while the seams char.
+    float sootF = smoothstep(0.03, 0.27, b) * (0.72 + 0.28 * affinity);
     float charM = smoothstep(0.22, 0.56, b + 0.07 * (hot - 0.5) + 0.05 * (roast - 0.5));
     // Ash stays tied to the real conversion dose (not the early char veil), so a
     // freshly carbonised log is black/charcoal with ember fissures long before it

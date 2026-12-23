@@ -48,7 +48,9 @@ def main():
     ap.add_argument("--seed", default="7.0")
     ap.add_argument("--timeout", type=int, default=1200)
     ap.add_argument("--manifest", default=None)
+    ap.add_argument("--resume", action="store_true")
     args = ap.parse_args()
+    SHADER_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 
     outdir = os.path.abspath(args.outdir)
     logdir = os.path.abspath(args.logdir or os.path.join(outdir, "logs"))
@@ -65,6 +67,13 @@ def main():
         cmd = [args.exe, "--capture", png, "--state", state,
                "--burn-time", f"{t:.3f}", "--width", str(args.width), "--height", str(args.height),
                "--seed", str(args.seed), "--log", log]
+        if args.resume and os.path.exists(png) and os.path.getsize(png) > 0:
+            rec = {"name": name, "state": state, "burnTimeArg": t, "exit": 0, "elapsed_s": 0.0,
+                   "png": png, "png_sha256": sha256(png), "png_bytes": os.path.getsize(png), "log": log,
+                   "resumedExisting": True}
+            records.append(rec)
+            print(json.dumps(rec), flush=True)
+            continue
         if os.path.exists(png):
             os.remove(png)
         t0 = time.time()
@@ -90,7 +99,7 @@ def main():
     manifest = os.path.abspath(args.manifest or os.path.join(outdir, "capture-manifest.json"))
     with open(manifest, "w", encoding="utf-8") as f:
         json.dump({"exe": args.exe, "exe_sha256": sha256(args.exe) if os.path.exists(args.exe) else None,
-                   "shader_sha256": {n: sha256(os.path.join(DEFAULT_CWD, "src", n)) for n in
+                   "shader_sha256": {n: sha256(os.path.join(SHADER_SRC, n)) for n in
                                      ("firelight_render.hlsl", "log_burn_char.hlsl", "env_render.hlsl", "contact_fire.hlsl")},
                    "width": args.width, "height": args.height, "seed": args.seed,
                    "burnScaleEnv": env.get("FIRELIGHT_BURN_SCALE", "<unset -> 1.0>"), "records": records}, f, indent=2)

@@ -32,7 +32,10 @@
 inline constexpr int kFinalMaxBodies = 16;
 inline constexpr int kFinalContactsPerBody = 3;
 inline constexpr int kFinalMaxFlames = 56;
-inline constexpr int kFinalMaxRackBoxes = 12;   // [stage5] 7 colliders + 4 render legs + margin
+// [stage9-facade] 7 Jolt colliders are drawn as chamfered plank groups plus
+// render-only joinery (corner posts, cap rails, cleats, pegs, legs).  The
+// colliders/physics are unchanged; this is only the render list capacity.
+inline constexpr int kFinalMaxRackBoxes = 96;
 // [stage4-contactfire] flame root sites (real Jolt contact patches): max number
 // of tongues the ContactFirePS raymarch receives per frame.
 inline constexpr int kFinalMaxFireRoots = 36;
@@ -77,6 +80,17 @@ struct alignas(16) FinalFrameCB {
     //               8 in hearth fuel zone, 16 held.
     DirectX::XMFLOAT4 flamePos[kFinalMaxFlames];     // xyz base (world metres), w half width
     DirectX::XMFLOAT4 flameData[kFinalMaxFlames];    // x height, y seed, z intensity, w age 0..1
+    // [stage9-char] Per-contact heat, appended AFTER the legacy stage8 layout so
+    // every existing offset (and therefore the accepted fire / environment look)
+    // stays bit-identical.  The renderer's HLSL cbuffer declares 64 flame slots
+    // while this struct carries 56; 16 padding float4 keep gBodyContactHeat at
+    // the same offset on both sides (float4 #300).
+    DirectX::XMFLOAT4 flameTailPad[16];              // layout-preserving, always zero
+    // One entry per (body slot, contact slot k): x = hot 0..1 from the Jolt
+    // contact cache (same fire/ember-bed heat the flame roots use), y = kind
+    // (0 burning wood-wood, 1 ember bed / floor, 2 cold or unknown), z = raw
+    // thermal contact weight, w = partner body id (diagnostic).
+    DirectX::XMFLOAT4 bodyContactHeat[kFinalMaxBodies * kFinalContactsPerBody];
 };
 static_assert(sizeof(FinalFrameCB) % 16 == 0, "FinalFrameCB must stay 16-byte aligned");
 static_assert(sizeof(FinalFrameCB) <= 8192, "FinalFrameCB must stay inside the 8192-byte GPU constant-buffer budget");
@@ -95,6 +109,8 @@ struct GameRenderState {
     DirectX::XMFLOAT4 bodyDims[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyThermal[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyContact[kFinalMaxBodies * kFinalContactsPerBody]{};
+    // [stage9-char] Per-contact heat for the char-spread shader (see FinalFrameCB).
+    DirectX::XMFLOAT4 bodyContactHeat[kFinalMaxBodies * kFinalContactsPerBody]{};
     DirectX::XMFLOAT4 bodyQuat[kFinalMaxBodies]{};
     DirectX::XMFLOAT4 bodyXform[kFinalMaxBodies]{};
     // [stage7-core] Per-body combustion telemetry for render/visual integration.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Pack Firelight's runtime shaders/models/textures into one embedded RCDATA archive.
 
-The runtime inventory is reports/stage6-final/artifacts/runtime-bundle.json
-(54 data files: 6 HLSL sources, 17 splitwood files, 31 log_model files).  Every
-file is hashed and checked against that inventory.  Exactly the three shaders
-that the accepted stage7-gameplay/visual core changed (firelight_render.hlsl,
-log_burn_char.hlsl, contact_fire.hlsl) may differ from the stage6-final
-inventory, and their new size + SHA-256 are pinned in EXPECTED_MODIFIED below.
+The runtime inventory is artifacts/runtime-bundle.json (the public repo's
+repo-relative copy of the stage6-final snapshot: 54 data files: 6 HLSL sources,
+17 splitwood files, 31 log_model files).  Every file is hashed and checked
+against that inventory.  Exactly the four shaders intentionally changed by
+Stage VIII / Stage IX (firelight_render.hlsl, log_burn_char.hlsl,
+contact_fire.hlsl, env_render.hlsl) may differ from the stage6-final inventory,
+and their new size + SHA-256 are pinned in EXPECTED_MODIFIED below.
 Any other drift is a hard error so stale/missing runtime assets can never
 silently ship.
 
@@ -44,19 +45,24 @@ EXPECTED_COUNT = 54
 # (+1,283 B) and contact_fire.hlsl (+2,708 B) -> the stage7-final snapshot
 # payload is 94,602,662 bytes.
 EXPECTED_INVENTORY_PAYLOAD_BYTES = 94_597_933
-# stage8-burnfix: firelight_render.hlsl is smaller by 4,729 B (the presentation-
-# only chunk morph was replaced by the collider-shared affine burn deformation):
-# 94,602,662 -> 94,597,933 payload bytes.
-EXPECTED_SNAPSHOT_PAYLOAD_BYTES = 94_597_933
+# [stage9-final] Three independent Stage IX branches were three-way merged on
+# top of this inventory. Their intentional runtime-shader changes grow the pack:
+#   env_render.hlsl      42,596 -> 49,100 B  (+6,504; stage9-facade masonry + rack lighting)
+#   firelight_render.hlsl 62,394 -> 69,368 B (+6,974; stage9-facade rack + stage9-char contact heat)
+#   log_burn_char.hlsl   29,716 -> 32,744 B  (+3,028; stage9-char contact-rooted char front)
+# This is an explicit, independently pinned change, NOT the temporary
+# "experiment shader" exemption used while the facade branch was iterating.
+EXPECTED_SNAPSHOT_PAYLOAD_BYTES = 94614439
 EXPECTED_GROUPS = {"shaders": 6, "splitwood_assets": 17, "root_log_assets": 31}
-# stage8-burnfix: the three runtime HLSL files changed by stage7-visual/gameplay
-# are pinned again here (firelight_render.hlsl now carries the stage8-burnfix
-# collider-shared burn deformation instead of the visual-only chunk morph).
-# Every other runtime file must be byte-identical to reports/stage6-final.
+# [stage9-final] The four runtime HLSL files that intentionally differ from the
+# stage6-final inventory are pinned by exact size and SHA-256.  contact_fire.hlsl
+# is inherited from stage8 unchanged; env_render.hlsl is new here.
+# Every other runtime file must be byte-identical to artifacts/runtime-bundle.json.
 EXPECTED_MODIFIED = {
-    "src/firelight_render.hlsl": (62_394, "18b9b1b5f74e037e3aa650443f3295eed1b03b0650a26ce13cadf8a2358bbff7"),
-    "src/log_burn_char.hlsl": (29_716, "c5041d968529bcc4805646d4ae76d8ed216c2068f58655b0f84934566e6dd7e0"),
-    "src/contact_fire.hlsl": (18_560, "11ea604b9012e1697a23cfa0b0c91ed3d84700ff8af9fec2b1e2e19cbb3daa85"),
+    "src/firelight_render.hlsl": (69368, "2aa91d5566d524adc0765c86553e8c992cd5e3a1ab2c988b11841e2b776f369b"),
+    "src/log_burn_char.hlsl": (32744, "4e027db42f3294d7b3f0d0e72474e5f5206e48b07645fd530a0862400cd3ef83"),
+    "src/contact_fire.hlsl": (18560, "11ea604b9012e1697a23cfa0b0c91ed3d84700ff8af9fec2b1e2e19cbb3daa85"),
+    "src/env_render.hlsl": (49100, "6668ef0d285cd3666979ae5612aadb5ead522bc44ef03684e417708b4250288e"),
 }
 ALLOWED_SNAPSHOT_DIFF = set(EXPECTED_MODIFIED)
 STAGE6_EXE_PREFIX = "experiments/stage6-final/"
@@ -113,7 +119,7 @@ def main() -> int:
         if rel in EXPECTED_MODIFIED:
             exp_bytes, exp_sha = EXPECTED_MODIFIED[rel]
             if len(data) != exp_bytes or digest != exp_sha:
-                problems.append(f"stage7-final modified shader does not match the pinned size/SHA-256: {rel} ({len(data)} B {digest[:16]} != {exp_bytes} B {exp_sha[:16]})")
+                problems.append(f"pinned modified shader does not match the pinned size/SHA-256: {rel} ({len(data)} B {digest[:16]} != {exp_bytes} B {exp_sha[:16]})")
         elif len(data) != f["bytes"] or not inv_match:
             problems.append(f"unexpected drift vs stage6-final inventory: {rel} ({len(data)} B {digest[:16]} != {f['bytes']} B {f['sha256'][:16]})")
         entries.append({
@@ -195,8 +201,8 @@ def main() -> int:
 
     manifest = {
         "format": "FLPAK1",
-        "generated_by": "experiments/stage8-burnfix/scripts/pack_assets.py",
-        "inventory": "reports/stage6-final/artifacts/runtime-bundle.json",
+        "generated_by": "experiments/stage9-final/scripts/pack_assets.py",
+        "inventory": "artifacts/runtime-bundle.json",
         "inventory_sha256": hashlib.sha256(inv_raw).hexdigest(),
         "pack_sha256": pack_sha,
         "pack_bytes": len(buf),
@@ -211,13 +217,13 @@ def main() -> int:
         "entries": entries,
         "notes": [
             "Rel paths are relative to the unpacked asset root (projectDir): src/*.hlsl, assets/splitwood/models/**, assets/log_model/**.",
-            "All 54 files are verified SHA-256 against the runtime inventory. Only src/firelight_render.hlsl, src/log_burn_char.hlsl and src/contact_fire.hlsl differ from stage6-final: pinned by size and SHA-256 in scripts/pack_assets.py (stage8-burnfix updates the firelight_render.hlsl pin).",
+            "All 54 files are verified SHA-256 against the runtime inventory. Only src/firelight_render.hlsl, src/log_burn_char.hlsl, src/contact_fire.hlsl and src/env_render.hlsl differ from stage6-final: pinned by size and SHA-256 in scripts/pack_assets.py (stage9-final pins the merged Stage IX shaders).",
             "MTL map_Bump/height references are not opened by the runtime (only map_Kd, norm, map_Pr, map_ao are loaded); height maps, manifests and tooling sources are therefore not runtime files.",
         ],
     }
     (manifest_dir / "pack-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     lines = [
-        f"{e['rel']}  {e['bytes']}  {e['sha256']}  {'snapshot-match' if e['inventory_match'] else 'stage7-final-modified'}"
+        f"{e['rel']}  {e['bytes']}  {e['sha256']}  {'snapshot-match' if e['inventory_match'] else 'intentionally-modified'}"
         for e in entries
     ]
     (manifest_dir / "embedded-files.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -226,7 +232,7 @@ def main() -> int:
     print(f"packed {len(entries)} files, {payload_size} payload bytes (+{payload_offset} header/table) -> {pack_path} [{len(buf)} bytes]")
     print(f"PACK_SHA256={pack_sha}")
     print(f"CACHE_KEY={pack_sha[:32]}")
-    print(f"inventory_match={len(entries) - len(diff)}/{len(entries)}; expected stage7-final diffs={[e['rel'] for e in diff]}")
+    print(f"inventory_match={len(entries) - len(diff)}/{len(entries)}; expected intentional diffs={[e['rel'] for e in diff]}")
     return 0
 
 

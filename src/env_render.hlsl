@@ -154,16 +154,23 @@ float sdRoundBox(float3 p, float3 b, float r) {
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
 }
 float envPropsSDF(float3 p) {
-    // mantel shelf: 4.0 m wide beam, bottom 0.588, top 0.632, front 0.106.
-    // (kept low so the HUD title/subtitle row at the top of the canvas stays on dark bricks)
-    float d = sdRoundBox(p - float3(0.0, 0.610, E_ZF + 0.048), float3(2.0, 0.022, 0.058), 0.008);
-    // stepped upper fillet of the mantel (cornice profile: step 0.632 -> 0.658)
-    d = min(d, sdRoundBox(p - float3(0.0, 0.645, E_ZF + 0.054), float3(2.0, 0.013, 0.070), 0.005));
-    // keystone over the arch crown (merges into the shelf)
-    d = min(d, sdRoundBox(p - float3(0.0, 0.585, E_ZF + 0.014), float3(0.070, 0.043, 0.036), 0.006));
-    // two corbels bracketing the opening, carrying the shelf
-    d = min(d, sdRoundBox(p - float3(-0.524, 0.561, E_ZF + 0.034), float3(0.038, 0.033, 0.036), 0.007));
-    d = min(d, sdRoundBox(p - float3( 0.524, 0.561, E_ZF + 0.034), float3(0.038, 0.033, 0.036), 0.007));
+    // [stage9-facade] dressed-stone mantel: an articulated cornice instead of one
+    // flat beam.  Four stacked rounded mouldings (shelf slab, ovolo, fascia, fillet)
+    // give lit top arrises and dark recessed shadow lines; the block joints, tooling
+    // and soot are added in the K_STONE material below.  The envelope stays low so
+    // the HUD title row remains on dark bricks.
+    float d = sdRoundBox(p - float3(0.0, 0.651, E_ZF + 0.060), float3(2.0, 0.015, 0.071), 0.009);   // top slab, top 0.666, front 0.166
+    d = min(d, sdRoundBox(p - float3(0.0, 0.625, E_ZF + 0.050), float3(2.0, 0.011, 0.062), 0.010)); // ovolo bed mould
+    d = min(d, sdRoundBox(p - float3(0.0, 0.602, E_ZF + 0.041), float3(2.0, 0.013, 0.048), 0.006)); // recessed fascia band
+    d = min(d, sdRoundBox(p - float3(0.0, 0.586, E_ZF + 0.035), float3(2.0, 0.006, 0.042), 0.004)); // lower fillet, bottom 0.580
+    // keystone over the arch crown (merges into the shelf): tall dressed block
+    d = min(d, sdRoundBox(p - float3(0.0, 0.617, E_ZF + 0.030), float3(0.060, 0.039, 0.048), 0.008));
+    // two corbels bracketing the opening: stepped, rounded blocks (upper capital + lower bracket)
+    for (int ci = 0; ci < 2; ci++) {
+        float cx = (ci == 0) ? -0.526 : 0.526;
+        d = min(d, sdRoundBox(p - float3(cx, 0.571, E_ZF + 0.035), float3(0.040, 0.019, 0.040), 0.008));
+        d = min(d, sdRoundBox(p - float3(cx, 0.543, E_ZF + 0.026), float3(0.029, 0.018, 0.032), 0.009));
+    }
     return d;
 }
 float envMarchProps(float3 ro, float3 rd, float tMax) {
@@ -360,7 +367,13 @@ struct EnvSurf {
 
 // brick sample: uv in world-derived tile coordinates, Ng geometric normal,
 // T/B tangents matching +U/+V, soot 0..1, dust 0..1, extra AO.
-EnvSurf envBrick(float2 uv, float3 Ng, float3 T, float3 B, float soot, float dust, float extraAO) {
+// [stage9-facade] Mortar / rounded-masonry pass: the bound displacement map
+// (gEnvBrickH) is differentiated into bevel normals and compared with its local
+// mean for cavity AO inside the mortar joints.  relief scales the bevel lighting
+// (1 = full on exterior walls, softer inside soot-darkened firebox); edgeWear
+// lightens the exposed cut clay along the opening arris.
+EnvSurf envBrick(float2 uv, float3 Ng, float3 T, float3 B, float soot, float dust, float extraAO,
+                 float relief, float edgeWear) {
     EnvSurf s;
     float3 diff = envSrgbToLinear(gEnvBrickD.Sample(gSamp, uv).rgb);
     float3 c = diff * float3(0.94, 0.88, 0.84);
@@ -371,15 +384,32 @@ EnvSurf envBrick(float2 uv, float3 Ng, float3 T, float3 B, float soot, float dus
     // pale fly-ash dust on ledges/vault
     float3 dustCol = lerp(float3(lum, lum, lum), float3(0.150, 0.146, 0.138), 0.65);
     c = lerp(c, dustCol, dust);
+    // ---- displacement-driven bevel normals + mortar cavity occlusion -----------
+    const float2 texel = float2(1.0 / 2048.0, 1.0 / 2048.0);
+    float hC = gEnvBrickH.Sample(gSamp, uv).r;
+    float2 gs = texel * 1.6;
+    float hx = gEnvBrickH.Sample(gSamp, uv + float2(gs.x, 0.0)).r - gEnvBrickH.Sample(gSamp, uv - float2(gs.x, 0.0)).r;
+    float hy = gEnvBrickH.Sample(gSamp, uv + float2(0.0, gs.y)).r - gEnvBrickH.Sample(gSamp, uv - float2(0.0, gs.y)).r;
+    float2 as = texel * 6.0;
+    float hAvg = 0.25 * (gEnvBrickH.Sample(gSamp, uv + float2(as.x, 0.0)).r
+                       + gEnvBrickH.Sample(gSamp, uv - float2(as.x, 0.0)).r
+                       + gEnvBrickH.Sample(gSamp, uv + float2(0.0, as.y)).r
+                       + gEnvBrickH.Sample(gSamp, uv - float2(0.0, as.y)).r);
+    float cavity = saturate((hAvg - hC) * 6.5);      // recessed mortar joint / chipped pit
+    float crown  = saturate((hC - hAvg) * 3.0);      // proud, rounded brick face
+    // fresh clay exposed on the worn arris of the opening (lighter than the fired face)
+    c = lerp(c, c * 1.17 + float3(0.010, 0.006, 0.003), edgeWear * 0.75);
+    c *= 1.0 + 0.06 * crown - 0.05 * cavity;
     s.albedo = c;
     float3 nm = gEnvBrickN.Sample(gSamp, uv).xyz * 2.0 - 1.0;
-    nm.xy *= 1.25 * (1.0 - 0.45 * dust);
-    s.N = normalize(Ng * max(nm.z, 0.05) + T * nm.x + B * nm.y);
+    nm.xy *= 1.12 * (1.0 - 0.45 * dust);
+    float bump = 2.85 * relief * (1.0 - 0.32 * dust) * (1.0 - 0.50 * saturate(soot));
+    float3 Nt = normalize(float3(nm.x - bump * hx, nm.y - bump * hy, max(nm.z, 0.05)));
+    s.N = normalize(Ng * Nt.z + T * Nt.x + B * Nt.y);
     float rr = gEnvBrickR.Sample(gSamp, uv).r;
-    float hh = gEnvBrickH.Sample(gSamp, uv).r;
-    s.rough = saturate(0.72 + 0.20 * rr + 0.08 * soot - 0.06 * dust);   // 0.72..1.0
+    s.rough = saturate(0.70 + 0.20 * rr + 0.08 * soot - 0.06 * dust + 0.08 * cavity - 0.05 * crown * relief);
     float aoT = gEnvBrickAO.Sample(gSamp, uv).r;
-    s.ao = saturate((0.55 + 0.45 * aoT) * extraAO);
+    s.ao = saturate((0.52 + 0.48 * aoT) * extraAO * (1.0 - 0.58 * cavity) * (1.0 + 0.10 * crown));
     s.emission = float3(0.0, 0.0, 0.0);
     s.region = 0;
     // [stage6-light] damp / tarry soot glaze patches (the base brick stays matte).
@@ -456,15 +486,31 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             float grimeEdge = exp(-dOpen / 0.085);
             float soot = saturate(0.62 * grimeEdge + 0.40 * smoothstep(0.50, 0.82, n1) * smoothstep(0.45, 0.62, p.y) * (1.0 - smoothstep(0.0, 0.10, dOpen)));
             float dust = 0.20 * smoothstep(0.55, 0.8, efbm(p.xy * 11.0 + 7.3)) * smoothstep(0.662, 0.640, p.y);
-            // contact AO: under the mantel overhang, beside the opening edge
-            float under = (p.y < 0.588) ? exp(-(0.588 - p.y) / 0.028) : 0.0;
-            float ao = 1.0 - 0.58 * under - 0.30 * exp(-dOpen / 0.022);
-            s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, saturate(ao));
+            // contact AO: under the mantel overhang, beside the opening edge, under corbels
+            float under = (p.y < 0.582) ? exp(-(0.582 - p.y) / 0.032) : 0.0;
+            float ao = 1.0 - 0.60 * under - 0.38 * exp(-dOpen / 0.026);
+            ao -= 0.30 * exp(-abs(abs(p.x) - 0.526) / 0.075) * smoothstep(0.612, 0.560, p.y) * step(p.y, 0.600);
+            ao -= 0.24 * exp(-abs(p.x) / 0.085) * smoothstep(0.622, 0.560, p.y) * step(p.y, 0.612);
+            // [stage9-facade] rounded brick arris around the opening: expose fresh clay
+            // and bend the shading normal toward the reveal inside a 24 mm band.
+            float arris = 1.0 - smoothstep(0.0, 0.024, dOpen);
+            float edgeWear = arris * (0.45 + 0.55 * smoothstep(0.30, 0.70, evn(p.xy * 85.0 + 3.7)));
+            s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, saturate(ao), 1.0, edgeWear);
+            if (arris > 0.001) {
+                float cxn = clamp(p.x, -E_W, E_W);
+                float ayn = envArchY(cxn);
+                float2 ed2 = float2(p.x - cxn, p.y - min(p.y, ayn));
+                float el = length(ed2);
+                if (el > 1.0e-5) {
+                    float2 ed = ed2 / el;
+                    s.N = normalize(s.N - (float3(1.0, 0.0, 0.0) * ed.x + float3(0.0, 1.0, 0.0) * ed.y) * (1.10 * pow(arris, 1.5)));
+                }
+            }
             // large-scale smoke staining and damp/lichen mottle so the facade is not a clean grid
             float stain = efbm(p.xy * float2(3.6, 3.0) + float2(6.2, 1.4));
             s.albedo *= lerp(0.62, 1.04, smoothstep(0.28, 0.72, stain));
             s.region = 1;
-            bounceMask = 0.40 * exp(-dOpen / 0.075);   // warm lip glow around the opening only
+            bounceMask = 0.40 * exp(-dOpen / 0.075) + 0.10 * arris;   // warm lip glow around the opening
         } else if (hit.kind == K_BACK) {
             float2 uv = float2(p.x / E_TILEU + 0.37, p.y / E_TILEV + 0.61);
             float sx = abs(p.x) / E_W;
@@ -477,11 +523,16 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             float dxs = E_W - abs(p.x);
             float dys = min(p.y, envArchY(p.x) - p.y);
             float ao = lerp(0.50, 1.0, smoothstep(0.0, 0.15, min(dxs, dys)));
-            s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, ao);
+            s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, ao, 0.80, 0.0);
             s.sheen *= 0.30 + 0.70 * smoothstep(0.36, 0.70, efbm(p.xy * float2(9.0, 6.0) + float2(4.3, 1.7)));
         } else if (hit.kind == K_SIDE) {
             float side = (p.x > 0.0) ? 1.0 : 0.0;
-            float2 uv = float2(p.z / E_TILEU + 0.18 + 0.47 * side, p.y / E_TILEV + 0.61 + 0.23 * side);
+            float along = E_ZF - p.z;                                   // metres back from the facade
+            // [stage9-facade] continuous bond around the jamb: the facade's UV frame is
+            // extended into the reveal along depth and the SAME V course origin is used,
+            // so every horizontal mortar course meets the front wall exactly.
+            float2 uv = float2((side > 0.5 ? E_W : -E_W) / E_TILEU + 0.37 + (side > 0.5 ? along : -along) / E_TILEU,
+                               p.y / E_TILEV + 0.61);
             float depth = saturate((p.z - E_ZB) / (E_ZF - E_ZB));      // 0 back .. 1 front
             float n1 = efbm(float2(p.z * 8.5, p.y * 2.2) + float2(4.7 + 3.0 * side, 1.9));
             float n2 = efbm(float2(p.z * 25.0, p.y * 12.0) + float2(2.2, 7.1));
@@ -491,7 +542,10 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             float dust = 0.20 * smoothstep(0.55, 0.82, efbm(p.zy * 15.0 + 3.9)) * smoothstep(0.30, 0.42, p.y);
             float ao = lerp(0.46, 1.0, smoothstep(0.0, 0.17, min(p.y, p.z - E_ZB)));
             ao *= lerp(0.62, 1.0, smoothstep(0.0, 0.10, E_SPRING - p.y + 0.05));
-            s = envBrick(uv, hit.n, float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), soot, dust, ao);
+            float arrisF = 1.0 - smoothstep(0.0, 0.022, along);
+            float sideWear = arrisF * (0.5 + 0.5 * smoothstep(0.30, 0.70, evn(p.zy * 90.0 + 1.9)));
+            s = envBrick(uv, hit.n, float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), soot, dust, ao, 0.82, sideWear);
+            if (arrisF > 0.001) s.N = normalize(s.N + float3(0.0, 0.0, 1.0) * (1.0 * pow(arrisF, 1.5)));
             s.sheen *= 0.30 + 0.70 * smoothstep(0.36, 0.70, efbm(p.zy * float2(9.0, 6.0) + float2(1.9, 5.3)));
         } else if (hit.kind == K_VAULT) {
             float sn = clamp(p.x / E_RARCH, -0.999, 0.999);
@@ -510,7 +564,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             soot = lerp(soot, soot * 0.72, smoothstep(0.44, 0.50, p.y) * 0.6);
             float dust = 0.40 * smoothstep(0.48, 0.78, efbm(float2(p.x * 15.0, p.z * 12.0) + float2(5.5, 9.2))) * (0.35 + 0.65 * plume);
             float ao = lerp(0.38, 1.0, smoothstep(0.0, 0.22, min(p.z - E_ZB, p.y - E_SPRING + 0.10)));
-            s = envBrick(uv, hit.n, T, B, soot, dust, ao);
+            s = envBrick(uv, hit.n, T, B, soot, dust, ao, 0.70, 0.0);
             s.sheen *= 0.40 + 0.60 * smoothstep(0.36, 0.70, efbm(p.xz * float2(10.0, 8.0) + float2(3.3, 8.4)));
         } else if (hit.kind == K_ASH) {
             // ---- volumetric ash bed --------------------------------------------
@@ -630,20 +684,40 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             bounceMask = 1.0;       // hearth receives the direct + bounced contact lights
             // faint warm ember spill is handled by lighting below
         } else if (hit.kind == K_STONE) {
-            // ---- mantel shelf, keystone, corbels --------------------------------
+            // ---- mantel shelf, keystone, corbels: dressed limestone --------------
             float3 Ng = hit.n;
             float under = saturate(-Ng.y);
-            float soot = 0.36 * under + 0.25 * exp(-abs(p.y - 0.588) / 0.016) * (p.y < 0.592 ? 1.0 : 0.0);
-            soot += 0.34 * exp(-abs(p.x + 0.524) / 0.05) * smoothstep(0.596, 0.540, p.y) * step(p.y, 0.596);
-            soot += 0.34 * exp(-abs(p.x - 0.524) / 0.05) * smoothstep(0.596, 0.540, p.y) * step(p.y, 0.596);
-            soot += 0.34 * exp(-abs(p.x) / 0.085) * smoothstep(0.600, 0.540, p.y) * step(p.y, 0.606);
-            soot = saturate(soot) * 0.75;
-            float3 tint = float3(1.56, 1.47, 1.35);
-            s = envStone(p, Ng, 0.58, tint, soot, 1.0, 1);
-            // dressed stone: dressed-down edges catch light -> subtle wear brightening
+            float front = saturate(Ng.z);
+            // soot settles on the soffit, under the corbels and in the heat shadow
+            // around the arch crown; the lit front faces stay comparatively clean.
+            float soot = 0.46 * under;
+            soot += 0.24 * exp(-abs(p.y - 0.588) / 0.022) * (p.y < 0.600 ? 1.0 : 0.0);
+            soot += 0.34 * exp(-abs(abs(p.x) - 0.526) / 0.060) * smoothstep(0.600, 0.530, p.y) * step(p.y, 0.600);
+            soot += 0.30 * exp(-abs(p.x) / 0.085) * smoothstep(0.630, 0.548, p.y) * step(p.y, 0.630);
+            soot = saturate(soot) * 0.72;
+            float3 tint = float3(1.50, 1.41, 1.28);
+            s = envStone(p, Ng, 0.46, tint, soot, 1.0, 1);
+            // [stage9-facade] dressed-stone blocks: fine dark bed joints along the shelf,
+            // per-block tint, chisel tooling and lighter worn arrises.
+            float jcell = (p.x + 0.37) / 0.76;
+            float jd = abs(frac(jcell + 0.5) - 0.5) * 0.76;               // metres to nearest vertical joint
+            float maskK = (abs(p.x) < 0.068 && p.y > 0.555) ? 0.0 : 1.0;   // no seam through the keystone
+            float maskC = (abs(abs(p.x) - 0.526) < 0.046 && p.y < 0.598) ? 0.0 : 1.0;
+            float joint = (1.0 - smoothstep(0.0010, 0.0042, jd)) * maskK * maskC * (0.55 + 0.45 * front);
+            float blockTint = 0.86 + 0.26 * eh21(float2(floor(jcell), 3.7));
+            float tool = evn(float2(p.x * 74.0, p.y * 235.0) + float2(2.1, 5.3)) * 0.62
+                       + evn(float2(p.x * 175.0, p.y * 92.0) + 7.1) * 0.38;
+            s.albedo *= blockTint * (0.86 + 0.26 * tool);
+            s.albedo *= 1.0 - 0.70 * joint;
             float wear = smoothstep(0.42, 0.72, efbm(p.xz * 21.0 + p.y * 19.0 + 2.7));
-            s.albedo *= 0.88 + 0.26 * wear;
-            s.rough = saturate(s.rough + 0.08 * under);
+            s.albedo *= 0.86 + 0.26 * wear;
+            // worn, raised mouldings read a touch lighter and smoother than the recessed bed
+            float raised = saturate(Ng.y * 0.7 + 0.3) * smoothstep(0.612, 0.640, p.y);
+            s.albedo *= 1.0 + 0.10 * raised;
+            s.rough = saturate(s.rough + 0.08 * under + 0.14 * joint - 0.07 * raised);
+            // groove sidewalls tilt the shading normal so the joints catch oblique light
+            float jside = sign(frac(jcell + 0.5) - 0.5);
+            s.N = normalize(s.N + float3(jside, 0.0, 0.0) * (0.55 * joint * front));
             // only downward-facing stone (mantel soffit / corbel undersides) sees the fire
             // from below; the mantel front and top stay on the room key/fill rig.
             bounceMask = 0.85 * saturate(-Ng.y * 1.6);
@@ -709,11 +783,15 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             // exterior: dim room key from upper-left-front (same direction as the log
             // key, lower intensity so the fire-lit interior becomes the brightest part)
             float hemiW = saturate(0.5 + 0.5 * s.N.y);
-            ambient = lerp(gndAmb, skyAmb, hemiW) * 0.55 + gndAmb * 0.10;
-            float3 keyDir = normalize(float3(-0.42, 0.78, 0.55));
+            ambient = lerp(gndAmb, skyAmb, hemiW) * 0.48 + gndAmb * 0.09;
+            // [stage9-facade] a slightly lower, more raking key gives the rounded brick
+            // arrises and the stone mouldings readable light/shadow separation.
+            float3 keyDir = normalize(float3(-0.50, 0.72, 0.50));
             float3 fillDir = normalize(float3(0.70, 0.15, 0.55));
-            lit += envLight(s.N, V, keyDir, float3(1.0, 0.86, 0.72) * 0.95, s.albedo, s.rough);
-            lit += envLight(s.N, V, fillDir, float3(0.50, 0.62, 0.90) * 0.10, s.albedo, s.rough);
+            lit += envLight(s.N, V, keyDir, float3(1.0, 0.86, 0.72) * 1.02, s.albedo, s.rough);
+            lit += envLight(s.N, V, fillDir, float3(0.50, 0.62, 0.90) * 0.11, s.albedo, s.rough);
+            // soft floor bounce fills undersides and rounds off the soffit edges
+            lit += envLight(s.N, V, normalize(float3(0.12, -0.42, 0.90)), float3(0.55, 0.36, 0.24) * 0.13, s.albedo, s.rough);
             if (fire > 0.001) {
                 // warm spill leaking out of the opening: light emanates from the
                 // nearest point of the opening volume (3D distance), attenuated with
@@ -724,6 +802,11 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
                 float vis = exp(-d3 / 0.15);
                 float3 Ls = normalize(float3(0.0, 0.20, 0.10) - p);
                 lit += envLight(s.N, V, Ls, float3(1.0, 0.25, 0.045) * (fire * flick * 0.30 * vis / (d3 * d3 + 0.040)), s.albedo, s.rough);
+                // [stage9-facade] broad, gentle warm wash from the opening across the
+                // front wall / mantel: lets the rounded masonry and stone mouldings
+                // pick up ember light without touching exposure or the fire itself.
+                float wideVis = exp(-d3 / 0.60);
+                lit += envLight(s.N, V, Ls, float3(1.0, 0.27, 0.055) * (fire * flick * 0.44 * wideVis / (d3 * d3 + 0.20)), s.albedo, s.rough);
             }
 #ifdef ENV_CONTACT_BOUNCE
             // [stage6-light] the same contact-rooted lights also warm the hearth, the

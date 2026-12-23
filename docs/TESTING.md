@@ -12,7 +12,7 @@ about honest PASS/FAIL, independent visual review, and evidence.
 |---|---|---|---|---|
 | Clean build | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean` | No (compile only) | No | Game exe + native selftest exe |
 | Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **70 pass / 0 fail** on Stage VIII source |
-| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,597,933 payload bytes, deterministic pack SHA-256 |
+| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,614,439 payload bytes, deterministic pack SHA-256 |
 | Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **31 / 31** reference pass; picks, throws, ignite, burn, refuel, rekindle, reset |
 | Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | **18 / 18** reference pass; slow, reduced scope |
 | Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Real PNG frames; reference `burning-304` hash below |
@@ -247,7 +247,7 @@ On success the log includes:
 ```text
 backend: physics=JoltPhysics-CPU active_physics=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP
 backend: note="Physics is always JoltPhysics-CPU. Rendering uses hardware D3D11 when available and falls back to Microsoft WARP software rendering."
-diagnose: PASS assets=54 files 94597933 bytes mode=embedded ... cacheState=... physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP warp_forced=0
+diagnose: PASS assets=54 files 94614439 bytes mode=embedded ... cacheState=... physics-backend=JoltPhysics-CPU render-policy=hardware-first-then-D3D11-WARP warp_forced=0
 ```
 
 The process exits 0. `--diagnose` runs **before D3D initialization** and reports
@@ -269,7 +269,7 @@ empty folder, create a separate empty working directory, optionally set
 and a deterministic capture from that empty cwd, and confirm (a) exit 0/log
 lines, (b) the exe folder contains only `Firelight.exe` afterwards, (c) the PNG
 is produced, and (d) cache files are verified under the cache root. The Stage
-VIII reference run verified 54 files/94,597,933 bytes and `cacheState=fresh`
+VIII reference run verified 54 files/94,614,439 bytes and `cacheState=fresh`
 then reuse in an independent isolated copy. `--software-render` gives a
 reproducible compatibility run; it changes presentation only.
 

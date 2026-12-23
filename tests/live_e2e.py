@@ -57,7 +57,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from proj import Cam  # noqa: E402
 
 EXE = ROOT / "bin" / "Firelight.exe"
-TITLE_PREFIX = "FirelightStage8 |"
+TITLE_PREFIX = "FirelightStage9 |"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 WM_MOUSEMOVE = 0x0200

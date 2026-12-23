@@ -1,4 +1,4 @@
-﻿// Firelight Stage IV -- true 3D rigid-body firewood simulation.
+// Firelight Stage IV -- true 3D rigid-body firewood simulation.
 //
 // Backend: JoltPhysics 5.3.0 (MIT), convex-hull rigid bodies inscribed in
 // tapered cylinders (20 facets per end ring), linear-cast continuous collision
@@ -122,6 +122,54 @@ inline constexpr int kBurnStageCount = 20;
 // often than this many stages behind the requested burn; asleep bodies are
 // always brought to the requested stage at the next step boundary.
 inline constexpr int kBurnMaxPendingStages = 2;
+
+// [stage9-collapse] Burn-dependent CONTACT MATERIAL of one log.
+//
+// Stage VIII gave every log one constant material for its whole life
+// (restitution 0.02, friction 0.68, linear/angular damping 0.02/0.06,
+// max linear/angular speed 80/60).  A fresh log dropped onto a late-burn pile
+// therefore hit 5 %-mass coal clods with the same 2 % elastic response as a
+// fresh log on stone: the heavy log wedged the light clods out and they were
+// flung (measured: up to 1.1 m/s upward, 66 mm rise).  As a log chars into
+// embers its contact response must get MORE inelastic and MORE damped:
+//
+//   u = stage / kBurnStageCount                (applied stage, 0 = wood, 1 = coal)
+//   restitution    = restitution0 * (1-u)^2    (0.02 -> 0 : char has no bounce)
+//   friction       = f0 + (0.95 - f0) * u^2    (0.68 -> 0.95 : rough, grippy char)
+//   linearDamping  = d0 + (1.50 - d0) * u^3    (0.02 -> 1.50)
+//   angularDamping = a0 + (4.00 - a0) * u^3    (0.06 -> 4.00)
+//   max linear speed  : 80 m/s -> 1.2 m/s    (smoothstep over u = 0.6..1)
+//   max angular speed : 60 rad/s -> 6 rad/s  (same ramp)
+//
+// Restitution is additionally combined as MIN(e1, e2) instead of Jolt's
+// default MAX: a fresh log (0.02) landing on coal (0.0) gets a 0.0 pair, so the
+// newer body can no longer re-introduce elasticity into the contact.  Fresh
+// wood on stone stays exactly 0.02, and the wood-on-wood combine keeps its
+// previous result for all fresh bodies.
+//
+// The material is a pure function of the APPLIED stage and is written into the
+// live Jolt body inside the SAME body lock / step as the staged SetShape
+// rebuild.  Nothing is written between stages and no body is activated by a
+// material change on its own (BodyInterface::SetRestitution/SetFriction only
+// take the body write lock; MotionProperties damping/caps are plain fields).
+//
+// At the final stage (t == 1, consumed coal lump) the lump is additionally
+// FUSED into the ember/ash bed once it is asleep and its cached contacts show
+// real support from static scene geometry or from an already fused lump: the
+// Jolt body is switched to EMotionType::Static (zero velocity, still the same
+// convex hull collider), so a later refuel log rests on a real, unmoving coal
+// surface instead of punting a 50 g rigid lump around.  A consumed lump that
+// is asleep on top of a still-burning log is NOT fused until it is anchored
+// (directly or through another fused lump) to the hearth, so it cannot float
+// while its support keeps burning down.
+struct BurnMaterial {
+    float restitution = 0.02f;        // Jolt Body::Get/SetRestitution
+    float friction = 0.68f;           // Jolt Body::Get/SetFriction
+    float linearDamping = 0.02f;      // Jolt MotionProperties
+    float angularDamping = 0.06f;     // Jolt MotionProperties
+    float maxLinearVelocity = 80.0f;  // Jolt MotionProperties (m/s)
+    float maxAngularVelocity = 60.0f; // Jolt MotionProperties (rad/s)
+};
 
 // One contact point for the most recently completed fixed step.
 //
@@ -279,6 +327,20 @@ public:
     static int burnStageFor(float consumed) noexcept;
     static BurnDeform burnDeformForStage(int stage) noexcept;
     static float burnStageProgress(int stage) noexcept;
+
+    // [stage9-collapse] Contact material policy for an APPLIED burn stage
+    // (WorldConfig defaults: restitution 0.02, friction 0.68, damping 0.02/0.06,
+    // speed caps 80 m/s / 60 rad/s).  Stage 0 returns exactly those fresh-wood
+    // values; stage kBurnStageCount returns the fully inelastic, heavily damped
+    // ember values documented at BurnMaterial.  Pure function, no state.
+    static BurnMaterial burnMaterialForStage(int stage) noexcept;
+    // Live Jolt body values of one log (what the solver will really use):
+    // restitution/friction from Body, damping/caps from MotionProperties.
+    bool logMaterial(std::uint32_t logId, BurnMaterial& out) const noexcept;
+    // True once a consumed (stage kBurnStageCount) lump has been fused into
+    // the ash bed: its Jolt body is Static and no longer moves.
+    bool logIsFused(std::uint32_t logId) const noexcept;
+    std::uint32_t fusedLogCount() const noexcept;
 
     // Request the burn deformation for one log.  `consumed` is clamped to 0..1
     // (non-finite input / unknown id is rejected with lastError()).  The Jolt

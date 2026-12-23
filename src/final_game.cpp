@@ -727,7 +727,7 @@ void RefreshTitle(App* a) {
     float yaw = 0, pitch = 0; s.AimAngles(yaw, pitch);
     float jit = s.IsHolding() ? s.World().heldJitterYaw(s.HoldId()) * 57.29578f : 0.0f;
     wchar_t buf[768] = {};
-    swprintf_s(buf, L"FirelightStage8 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
+    swprintf_s(buf, L"FirelightStage9 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
                s.PlacedCount(), s.PlacedSettledCount(), s.AsleepCount(), PhaseName(s.GetPhase()), s.HoldId(), ax, az,
                (int)std::lround(yaw), (int)std::lround(pitch), (int)std::lround(jit), s.BurnTime(), s.BurningCount(), s.ConsumedCount(), s.FuelEndTime(), s.EmberHeat());
     if (wcscmp(a->lastTitle, buf) != 0) {
@@ -1384,7 +1384,7 @@ int RunInteractive(App* a) {
     ComputeRackRect(a);
     LogF("rack logical rect: [%.1f,%.1f .. %.1f,%.1f]", a->rackRect[0], a->rackRect[1], a->rackRect[2], a->rackRect[3]);
 
-    HWND hwnd = CreateWindowExW(0, kWindowClass, L"Firelight Stage VIII", WS_OVERLAPPEDWINDOW,
+    HWND hwnd = CreateWindowExW(0, kWindowClass, L"Firelight Stage IX", WS_OVERLAPPEDWINDOW,
                                 winX, winY, winW, winH, nullptr, nullptr, GetModuleHandleW(nullptr), a);
     if (!hwnd) { LogF("CreateWindowExW failed: %lu", GetLastError()); return 4; }
     ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -1431,7 +1431,7 @@ int RunInteractive(App* a) {
 }
 
 void UsageToLog() {
-    LogA("Firelight.exe [options]  (stage8-jitterfix: portable single-file build; STAGE VIII REKINDLE — 10-minute burn to embers, refuel, rekindle; collider-synchronized per-log shrink to coal lumps)");
+    LogA("Firelight.exe [options]  (stage9-final: portable single-file build; STAGE IX REKINDLE — 10-minute burn to embers, refuel, rekindle; collider-synchronized per-log shrink to coal lumps; contact-rooted char, fused ember bed, timber rack and masonry)");
     LogA("  Live game (default): Win32 window + D3D11 (hardware GPU, else WARP software) + Jolt CPU physics + GDI+ HUD");
     LogA("    --width N --height N    client px (default 1440x810, fitted to the work area)");
     LogA("    --f12 <png>             F12 screenshot path (default <asset-root>/captures/f12.png; embedded asset-root is the LocalAppData cache dir)");

@@ -58,10 +58,10 @@ features or a wall of impressive adjectives.
 - Keep the build self-contained: static CRT (`/MT`), static `lib/Jolt.lib`, no
   new runtime DLL dependencies. Do not depend on files outside the repo.
 - `scripts/pack_assets.py` is deterministic and intentionally strict. It checks
-  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; payload 94,597,933
+  the 54 runtime files (6 HLSL, 17 splitwood, 31 log_model; payload 94,614,439
   bytes) against `artifacts/runtime-bundle.json` and pins three Stage VIII
   shaders separately. Pack SHA-256 is
-  `17e751eed5348c2bcf2f0f1c40057af5e1bb338b5c6eeffa876f620f50f84f37`.
+  `0b28866ec263dc5b9ef00e635911766f4dbf1aae182c9541205efe6e6d0087b3`.
 - If you deliberately edit a runtime shader/asset, update the inventory and the
   pinned size/SHA-256 in `pack_assets.py` together, rebuild, verify the pack
   hash, and record the intentional change. Never “fix” a pack error by copying

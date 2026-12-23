@@ -800,7 +800,9 @@ void GameSession::UpdateThermal(double dt) {
         const int keep = std::min((int)cl.size(), 3);
         tb.nsrc = keep;
         tb.total = tot;
-        for (int k = 0; k < keep; ++k) tb.src[k] = { cl[(size_t)k].x, cl[(size_t)k].y, cl[(size_t)k].z, cl[(size_t)k].w };
+        for (int k = 0; k < keep; ++k)
+            tb.src[k] = { cl[(size_t)k].x, cl[(size_t)k].y, cl[(size_t)k].z, cl[(size_t)k].w,
+                          cl[(size_t)k].other, 0.0f };
         // Contact heat (real Jolt contacts only; cached support contacts while asleep).
         const double target = 1.0 - std::exp(-tp_.heatRate * tot);
         const double tau = (target > tb.heat) ? tp_.heatUpTau : tp_.heatDownTau;
@@ -819,6 +821,56 @@ void GameSession::UpdateThermal(double dt) {
             ConsumeLog((std::uint32_t)id);        // sets emberHeat from the last live heat, burn = 1.0
         } else {
             tb.burn = BurnCurve(tb.burnClock / kBurnTimeMax);
+        }
+    }
+    // [stage9-char] The thermal loop above only changes heat / burn / clock.
+    // Hotness of each cached contact is then derived from the settled state and
+    // forwarded to the renderer (gBodyContactHeat) so the char-spread shader
+    // starts charring where the Jolt contacts actually burn.  Pure function of
+    // the state: it consumes no RNG and does not feed back into physics.
+    UpdateContactHeat();
+}
+
+// [stage9-char] Per-contact thermal hotness: the same formula the contact-rooted
+// flame tongues use in UpdateFireRoots (wood-wood: sqrt(fire_a * fire_b);
+// ember-bed / floor / consumed-ash partner: fire_a * (0.35 + 0.65 * floorHeat)).
+// Cold walls, rack boards and unknown partners stay at 0.  Contact weights and
+// the contact cache itself are untouched, so the thermal model, the 600 s
+// clock, refuel and rekindle are byte-for-byte the stage8 behaviour.
+void GameSession::UpdateContactHeat() {
+    float fireOf[16] = {};
+    float activeBed = 0.0f;
+    float emberMax = 0.0f;
+    int nBurn = 0;
+    for (int id = 1; id <= 15; ++id) {
+        const SimBody& tb = thermal_[(size_t)(id - 1)];
+        if (tb.consumed) { emberMax = std::max(emberMax, (float)tb.emberHeat); continue; }
+        if (!burning_[id - 1]) continue;
+        const float fade = FlameFade(tb.burn);
+        fireOf[id] = Smooth(0.0f, 0.9f, (float)tb.burnClock) * (0.25f + 0.75f * (float)tb.heat) * fade;
+        activeBed += (float)(FlameGrow(tb.burnClock) * (0.35 + 0.65 * tb.heat));
+        ++nBurn;
+    }
+    float floorHeat = 0.0f;
+    if (nBurn > 0) {
+        activeBed /= (float)nBurn;
+        floorHeat = Smooth(0.06f, 0.42f, std::max(activeBed, emberMax));   // ember bed heat
+    }
+    for (int id = 1; id <= 15; ++id) {
+        SimBody& tb = thermal_[(size_t)(id - 1)];
+        for (ContactSource& s : tb.src) s.hot = 0.0f;
+        if (!burning_[id - 1] || tb.consumed) continue;
+        for (int k = 0; k < tb.nsrc && k < 3; ++k) {
+            ContactSource& s = tb.src[k];
+            const std::uint32_t other = s.other;
+            float hot = 0.0f;
+            if (other >= 1u && other <= 15u && other != (std::uint32_t)id) {
+                if (burning_[other - 1]) hot = std::sqrt(fireOf[id] * fireOf[other]);
+                else if (thermal_[(size_t)(other - 1)].consumed) hot = fireOf[id] * (0.35f + 0.65f * floorHeat);
+            } else if (other == 1001u || other == 1005u) {
+                hot = fireOf[id] * (0.35f + 0.65f * floorHeat);
+            }
+            s.hot = std::clamp(hot, 0.0f, 1.0f);
         }
     }
 }
@@ -1289,34 +1341,145 @@ void GameSession::BuildRenderState(GameRenderState& rs) const {
         // x,y retain the legacy tip ratio / hearth flag fields.
         rs.bodyXform[i] = { p.tipRadius / std::max(p.buttRadius, 1.0e-4f), member ? 1.0f : 0.0f, 0.0f, (float)p.meshVariant };
         BuildContacts(id, &rs.bodyContact[(size_t)i * kFinalContactsPerBody]);
+        // [stage9-char] Per-contact hotness for the char-spread shader.  The
+        // contact slots are the same top-3 thermal patches BuildContacts maps
+        // above; slot k corresponds to tb.src[k] (hot was derived from the real
+        // Jolt partner in UpdateContactHeat).
+        for (int k = 0; k < kFinalContactsPerBody; ++k) {
+            DirectX::XMFLOAT4 ch{ 0.0f, 2.0f, 0.0f, 0.0f };
+            if (k < tb.nsrc && tb.src[k].w > 0.0f) {
+                const ContactSource& s = tb.src[k];
+                const std::uint32_t other = s.other;
+                float kind = 2.0f;
+                if (other >= 1u && other <= 15u && other != id) {
+                    if (burning_[other - 1]) kind = 0.0f;                       // burning wood-wood seam
+                    else if (thermal_[(size_t)(other - 1)].consumed) kind = 1.0f; // ember/ash partner
+                } else if (other == 1001u || other == 1005u) {
+                    kind = 1.0f;                                                // floor / hearth ember bed
+                }
+                ch = { s.hot, kind, s.w, (float)other };
+            }
+            rs.bodyContactHeat[(size_t)i * kFinalContactsPerBody + k] = ch;
+        }
     }
 
-    // right-hand rack boards = the Jolt static colliders labelled rack_*
+    // right-hand rack: the Jolt static colliders labelled rack_* remain the
+    // authority for log support and collision.  [stage9-facade] Each collider is
+    // drawn as a group of chamfered boards and complemented with render-only
+    // joinery (corner posts, cap rails, cleats, pegs) so the piece reads as
+    // built timber furniture instead of five plain boxes.
+    //   RackBoxDraw::kind: 0 shelf/tier planks (grain X), 1 front lip, 2 posts/legs
+    //   (grain Y), 3 side/back boards (grain Y), 4 pegs (end grain), 5 cap rails,
+    //   6 cleats.  Nothing here changes the collider set.
     rs.rackBoxCount = 0;
+    auto addRackBox = [&](float x0, float x1, float y0, float y1, float z0, float z1, int kind) -> bool {
+        if (rs.rackBoxCount >= kFinalMaxRackBoxes) return false;
+        RackBoxDraw& r = rs.rackBoxes[rs.rackBoxCount++];
+        r.x0 = x0; r.x1 = x1; r.y0 = y0; r.y1 = y1; r.z0 = z0; r.z1 = z1; r.kind = kind;
+        return true;
+    };
     bool haveShelf = false;
-    float shx0 = 0, shx1 = 0, shz0 = 0, shz1 = 0, shTop = 0;
+    float shx0 = 0, shx1 = 0, shz0 = 0, shz1 = 0, shTop = 0;     // shTop = underside of the base deck collider
+    float rackBoardTop = 0, tierTop[2] = { 0, 0 }, tierBot[2] = { 0, 0 };
     for (const firelight::stage4::StaticBox& b : world_->staticBoxes()) {
         if (b.label.rfind("rack_", 0) != 0) continue;
-        if (b.label == "rack_shelf") { haveShelf = true; shx0 = b.min.x; shx1 = b.max.x; shz0 = b.min.z; shz1 = b.max.z; shTop = b.min.y; }
-        if (rs.rackBoxCount >= kFinalMaxRackBoxes) break;
-        RackBoxDraw& r = rs.rackBoxes[rs.rackBoxCount++];
-        r.x0 = b.min.x; r.y0 = b.min.y; r.z0 = b.min.z;
-        r.x1 = b.max.x; r.y1 = b.max.y; r.z1 = b.max.z;
-        r.kind = (b.label == "rack_front_lip") ? 1 : 0;
+        const float bx0 = b.min.x, bx1 = b.max.x, by0 = b.min.y, by1 = b.max.y, bz0 = b.min.z, bz1 = b.max.z;
+        if (b.label == "rack_shelf") {
+            haveShelf = true; shx0 = bx0; shx1 = bx1; shz0 = bz0; shz1 = bz1; shTop = by0;
+            // base deck: four boards across the width, split along depth (thin air joints)
+            const int n = 4; const float gap = 0.0032f;
+            const float pd = (bz1 - bz0 - gap * (n - 1)) / n;
+            for (int i = 0; i < n; ++i) {
+                const float za = bz0 + i * (pd + gap);
+                addRackBox(bx0, bx1, by0 + ((i & 1) ? 0.0014f : 0.0f), by1, za, za + pd, 0);
+            }
+        } else if (b.label == "rack_front_lip") {
+            // front rail: two edge-jointed boards (a real seam in the middle)
+            const int n = 2; const float gap = 0.0026f;
+            const float pw = (bx1 - bx0 - gap * (n - 1)) / n;
+            for (int i = 0; i < n; ++i) {
+                const float xa = bx0 + i * (pw + gap);
+                addRackBox(xa, xa + pw, by0 + ((i & 1) ? 0.0012f : 0.0f), by1, bz0, bz1, 1);
+            }
+        } else if (b.label == "rack_left_board" || b.label == "rack_right_board") {
+            // side panel: two vertical boards edge to edge -> chamfers form a V-groove
+            rackBoardTop = std::max(rackBoardTop, by1);
+            const int n = 2;
+            const float pd = (bz1 - bz0) / n;
+            for (int i = 0; i < n; ++i) {
+                const float za = bz0 + i * pd;
+                addRackBox(bx0 + ((i & 1) ? 0.0012f : 0.0f), bx1, by0, by1, za, za + pd, 3);
+            }
+        } else if (b.label == "rack_back_board") {
+            // back panel: four tongue-and-groove boards
+            rackBoardTop = std::max(rackBoardTop, by1);
+            const int n = 4;
+            const float pw = (bx1 - bx0) / n;
+            for (int i = 0; i < n; ++i) {
+                const float xa = bx0 + i * pw;
+                addRackBox(xa, xa + pw, by0, by1, bz0 + ((i & 1) ? 0.0012f : 0.0f), bz1, 3);
+            }
+        } else if (b.label == "rack_tier1_shelf" || b.label == "rack_tier2_shelf") {
+            const int ti = (b.label == "rack_tier1_shelf") ? 0 : 1;
+            tierTop[ti] = by1; tierBot[ti] = by0;
+            const int n = 4; const float gap = 0.0032f;
+            const float pd = (bz1 - bz0 - gap * (n - 1)) / n;
+            for (int i = 0; i < n; ++i) {
+                const float za = bz0 + i * (pd + gap);
+                // top stays exactly at the collider support plane (cold logs rest on it)
+                addRackBox(bx0, bx1, by0 + ((i & 1) ? 0.0014f : 0.0f), by1, za, za + pd, 0);
+            }
+        }
     }
-    // stage4-final: four visual legs under the elevated shelf collider, so the
-    // rack stands on the stone hearth instead of hovering at y = 0.205 m.
-    // (Legs are render-only wood; Jolt's rack colliders remain the prototype's
-    // 5 static boxes and are not modified.)
-    if (haveShelf && shTop > 0.03f && rs.rackBoxCount + 4 <= kFinalMaxRackBoxes) {
-        const float lt = 0.042f, in = 0.014f;
-        const float lx[2] = { shx0 + in, shx1 - in - lt };
-        const float lz[2] = { shz0 + in, shz1 - in - lt };
+    if (haveShelf && shTop > 0.03f && rackBoardTop > shTop) {
+        const float deckBot = shTop;                         // underside of base deck
+        const float deckTop = deckBot + 0.035f;              // collider top of the base deck
+        // four full-height corner posts (render-only): they replace the old plain legs
+        // and wrap the panel corners, giving the rack a timber-frame silhouette.
+        const float ph = 0.0185f;
+        const float postTop = rackBoardTop + 0.024f;
+        const float cx[2] = { shx0 + 0.010f, shx1 - 0.010f };
+        const float cz[2] = { shz0 + 0.010f, shz1 - 0.010f };
         for (int a = 0; a < 2; ++a) for (int b = 0; b < 2; ++b) {
-            RackBoxDraw& r = rs.rackBoxes[rs.rackBoxCount++];
-            r.x0 = lx[a]; r.x1 = lx[a] + lt; r.z0 = lz[b]; r.z1 = lz[b] + lt;
-            r.y0 = 0.0f; r.y1 = shTop + 0.001f;
-            r.kind = 2;
+            addRackBox(cx[a] - ph, cx[a] + ph, 0.018f, postTop, cz[b] - ph, cz[b] + ph, 2);
+            // foot block seated on the hearth
+            addRackBox(cx[a] - ph - 0.004f, cx[a] + ph + 0.004f, 0.0f, 0.024f, cz[b] - ph - 0.004f, cz[b] + ph + 0.004f, 2);
+        }
+        // cap rails between the posts: back rail runs along X, the two side caps along Z
+        const float railBot = rackBoardTop - 0.014f, railTop = rackBoardTop + 0.020f;
+        addRackBox(shx0 + 2.0f * ph, shx1 - 2.0f * ph, railBot, railTop, shz0 - 0.007f, shz0 + 0.035f, 5);
+        addRackBox(shx0 - 0.007f, shx0 + 0.033f, railBot, railTop, shz0 + 2.0f * ph, shz1 - 2.0f * ph, 5);
+        addRackBox(shx1 - 0.033f, shx1 + 0.007f, railBot, railTop, shz0 + 2.0f * ph, shz1 - 2.0f * ph, 5);
+        // cleats (shelf brackets) under both tiers against the inner faces of the side panels
+        const float xL = shx0 + 0.025f, xR = shx1 - 0.025f;  // inner faces of the side boards
+        for (int ti = 0; ti < 2; ++ti) {
+            if (tierTop[ti] <= 0.0f) continue;
+            const float cb = tierBot[ti] - 0.026f, ct = tierBot[ti];
+            for (int side = 0; side < 2; ++side) {
+                const float cxa = (side == 0) ? xL : xR - 0.026f;
+                addRackBox(cxa, cxa + 0.026f, cb, ct, shz0 + 0.034f, shz0 + 0.080f, 6);   // back cleat
+                addRackBox(cxa, cxa + 0.026f, cb, ct, shz1 - 0.080f, shz1 - 0.034f, 6);   // front cleat
+            }
+        }
+        // carved pegs: chamfered end-grain plugs standing proud of posts / side panels
+        // at every joint (deck, both tiers, cap rail).
+        float pegY[4] = { deckBot + 0.0175f, tierBot[0] + 0.006f, tierBot[1] + 0.006f, rackBoardTop + 0.003f };
+        const float pgr = 0.0068f;
+        for (int k = 0; k < 4; ++k) {
+            // front faces of the two front posts (+Z)
+            for (int a = 0; a < 2; ++a)
+                addRackBox(cx[a] - pgr, cx[a] + pgr, pegY[k] - pgr, pegY[k] + pgr, cz[1] + ph - 0.001f, cz[1] + ph + 0.0065f, 4);
+            // outer side faces of front & back posts
+            for (int b = 0; b < 2; ++b) {
+                addRackBox(cx[0] - ph - 0.0065f, cx[0] - ph + 0.001f, pegY[k] - pgr, pegY[k] + pgr, cz[b] - pgr, cz[b] + pgr, 4);
+                addRackBox(cx[1] + ph - 0.001f, cx[1] + ph + 0.0065f, pegY[k] - pgr, pegY[k] + pgr, cz[b] - pgr, cz[b] + pgr, 4);
+            }
+        }
+        // two extra pegs along each side panel at the shelf lines
+        const float sidePegY[3] = { deckTop - 0.017f, tierBot[0] + 0.006f, tierBot[1] + 0.006f };
+        for (int k = 0; k < 3; ++k) {
+            addRackBox(shx0 - 0.0065f, shx0 + 0.001f, sidePegY[k] - pgr, sidePegY[k] + pgr, 0.5f * (shz0 + shz1) - pgr, 0.5f * (shz0 + shz1) + pgr, 4);
+            addRackBox(shx1 - 0.001f, shx1 + 0.0065f, sidePegY[k] - pgr, sidePegY[k] + pgr, 0.5f * (shz0 + shz1) - pgr, 0.5f * (shz0 + shz1) + pgr, 4);
         }
     }
 

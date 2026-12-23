@@ -168,7 +168,7 @@ void Hud::DrawBase(Graphics& g, const GameSession& session, const FinalRenderer&
     // =========================================================================
     Text(g, L"FIRELIGHT", fWordmark_, 41.0f, 27.0f, Color(150, 0, 0, 0));
     Text(g, L"FIRELIGHT", fWordmark_, 40.0f, 25.5f, Color(230, 246, 232, 206));
-    Text(g, L"STAGE VIII  ·  REKINDLE", fCaption_, 137.0f, 29.0f, Color(190, 236, 204, 170));
+    Text(g, L"STAGE IX  ·  REKINDLE", fCaption_, 137.0f, 29.0f, Color(190, 236, 204, 170));
 
     // [stage7-portable] Software-rendering notice.  Drawn ONLY when the active D3D11
     // device is WARP, so hardware-GPU captures stay byte-identical to the accepted
