@@ -1,6 +1,6 @@
-"""Firelight v0.3 — live native E2E through posted Win32 messages.
+"""Firelight v0.4 — live native E2E through posted Win32 messages.
 
-Drives the real Firelight.exe window (title prefix "Firelight v0.3 |")
+Drives the real Firelight.exe window (title prefix "Firelight v0.4 |")
 with PostMessage only
 (WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_KEYDOWN / F12): pick a log from the 3D rack,
 move it with the mouse over the horizontal hold plane, rotate it with the arrow
@@ -79,7 +79,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from proj import Cam  # noqa: E402
 
 EXE = ROOT / "bin" / "Firelight.exe"
-TITLE_PREFIX = "Firelight v0.3 |"
+TITLE_PREFIX = "Firelight v0.4 |"
 
 # Measured pristine full-burn durations (combustion-clock seconds, unaccelerated
 # default FIRELIGHT_BURN_SCALE=1) of the 15 shipped logs:
@@ -91,19 +91,26 @@ LOG_BURN_DURATION = {
     11: 585.50, 12: 530.39, 13: 547.45, 14: 791.83, 15: 773.71,
 }
 
-# World-space centres of the twelve rack spares in the wide framing (metres,
-# initial settled RACK layout from a real F12 pose log).  The driver projects
-# them through the same wide camera replica as the renderer, so it can steer
-# the pointer at a *chosen unused* spare id instead of always hitting the
-# first hull the hero-sliver probe happens to find.  After R refill the rack
-# is re-seated at its canonical pose and settles; the hull radius is large
-# compared with the few-mm settle shift.
+# [stage14 wood niche] World-space centres of the twelve rack spares in the
+# wide framing (metres; initial settled RACK layout measured by
+# experiments/stage14-niche/tests/rack_niche_probe.cpp on the niche world:
+# three thick shelves inside the recess, cx=1.11, shelf tops 0.19/0.3255/0.4605,
+# z back -0.52, shelf front -0.02).  The driver projects them through the same
+# wide camera replica as the renderer, so it can steer the pointer at a chosen
+# unused spare id instead of always hitting the first hull the hero-sliver
+# probe happens to find.  After R refill the rack is re-seated at its canonical
+# pose and settles; the hull radius is large compared with the few-mm shift.
 RACK_SPARE_WORLD = {
-    1: (0.8421, 0.2555, 0.0092), 2: (0.9620, 0.2556, 0.0170), 3: (1.0932, 0.2613, 0.0307),
-    4: (1.2419, 0.2642, 0.0174), 5: (1.3601, 0.2614, 0.0226), 6: (0.9127, 0.3689, 0.0288),
-    7: (1.0310, 0.3592, 0.0304), 8: (1.1559, 0.3698, 0.0020), 9: (1.3128, 0.3675, 0.0133),
-    10: (0.9725, 0.4688, -0.0023), 11: (1.1121, 0.4761, 0.0324), 12: (1.2423, 0.4763, -0.0095),
+    1: (0.8521, 0.2055, -0.2908), 2: (0.9720, 0.2056, -0.2830), 3: (1.1032, 0.2113, -0.2693),
+    4: (1.2545, 0.2147, -0.2843), 5: (1.3728, 0.2136, -0.2789), 6: (0.9227, 0.3474, -0.2712),
+    7: (1.0410, 0.3377, -0.2696), 8: (1.1659, 0.3483, -0.2980), 9: (1.3207, 0.3472, -0.2875),
+    10: (0.9825, 0.4758, -0.3023), 11: (1.1214, 0.4850, -0.2675), 12: (1.2523, 0.4833, -0.3095),
 }
+# [stage14 wood niche] wide-camera logical (1600x900) pins of the top row on
+# the new top shelf: top-middle id 11, top-left id 10, top-right id 12.
+NICHE_TOP11_PX = (1164.6, 419.3)
+NICHE_TOP10_PX = (1070.0, 421.9)
+NICHE_TOP12_PX = (1241.0, 417.3)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 WM_MOUSEMOVE = 0x0200
@@ -393,7 +400,7 @@ class Live:
     # ---- gameplay via posted messages --------------------------------------
     def pick_from_rack(self) -> str:
         """[gameplay] kept for compatibility: point at the top-middle spare."""
-        return self.pick_logical_at(1228.0, 456.0)[0]
+        return self.pick_logical_at(*NICHE_TOP11_PX)[0]
 
     def hover_at(self, lx: float, ly: float, tries: int = 4) -> int:
         """Post WM_MOUSEMOVE and read the hovered spare id from the title.
@@ -468,9 +475,10 @@ class Live:
                 continue
             if 380.0 <= lx <= 1590.0 and 80.0 <= ly <= 860.0:
                 probes.append((float(lx), float(ly)))
-        # 2b) probe-verified WIDE-framing rack points (top/middle/bottom rows), then a sweep fallback
-        candidates = [(1372.0, 546.0), (1426.0, 618.0), (1318.0, 618.0), (1210.0, 546.0), (1174.0, 636.0),
-                      (1176.0, 546.0), (1318.0, 582.0), (1264.0, 582.0), (1120.0, 546.0), (1084.0, 636.0)]
+        # 2b) probe-verified WIDE-framing rack points (top/middle/bottom rows), then a sweep fallback.
+        # [stage14 wood niche] re-pinned to the new shelves: middle row 9/8/7/6, then bottom 5/4/3/2.
+        candidates = [(1280.7, 504.8), (1180.8, 502.2), (1105.8, 511.6), (1031.1, 505.0), (1306.9, 587.7),
+                      (1231.7, 585.6), (1139.3, 589.1), (1055.6, 589.7)]
 
         def probe_points():
             for p in probes:
@@ -669,7 +677,7 @@ def main() -> int:
 
         # ---------------- throw 1: POINT at the top-middle spare (logical 1228,456), click pick ->
         #                  mouse aim -> 12 RIGHT + 1 DOWN -> click throw --------------------------------
-        id1, hv1 = live.pick_logical_at(1228.0, 456.0)
+        id1, hv1 = live.pick_logical_at(*NICHE_TOP11_PX)
         check("pick_top_rack_log_id_11", id1 == "11" and hv1 == 11, f"held={id1} hovered={hv1}")
         check("point_select_hover_id_equals_picked_id_11", hv1 == int(id1), f"hovered={hv1} held={id1}")
         picklog = live.log_after("pick: id=")
@@ -740,7 +748,7 @@ def main() -> int:
 
         # ---------------- throw 2: POINT at the top-LEFT spare (logical 1138,456) -> aim (-0.08, 0.05) ->
         #                  12 RIGHT + 2 UP -> SPACE ---------------------------------------------------
-        id2, hv2 = live.pick_logical_at(1138.0, 456.0)
+        id2, hv2 = live.pick_logical_at(*NICHE_TOP10_PX)
         live.aim_to(-0.08, 0.05)
         title_before_arrows = live.title()
         live.press(VK_RIGHT, 12)
@@ -762,7 +770,7 @@ def main() -> int:
 
         # ---------------- throw 3: POINT at the top-RIGHT spare (logical 1318,456) -> aim (-0.08, 0.05) ->
         #                  12 RIGHT + 3 UP -> ENTER ---------------------------------------------------
-        id3, hv3 = live.pick_logical_at(1318.0, 456.0)
+        id3, hv3 = live.pick_logical_at(*NICHE_TOP12_PX)
         live.aim_to(-0.08, 0.05)
         title_before_arrows = live.title()
         live.press(VK_RIGHT, 12)

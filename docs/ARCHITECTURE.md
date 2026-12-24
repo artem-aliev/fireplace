@@ -1,8 +1,9 @@
 # Firelight architecture
 
-This document describes the v0.3 codebase (the v0.2 shell, gameplay, mass-sized
-burn timing and floor pass, plus the v0.3 thicker coals, calmer facade and
-adaptive high-resolution rendering) in the public
+This document describes the v0.4 codebase (the v0.2 shell, gameplay, mass-sized
+burn timing and floor pass; the v0.3 thicker coals, calmer facade and
+adaptive high-resolution rendering; the v0.4 arched wood niche and the
+shared-wave / soft-ash / fire-budget stability work) in the public
 repository. It is deliberately concrete: when code and prose disagree, the
 source is authoritative and this document should be fixed in the same PR.
 
@@ -30,23 +31,23 @@ source is authoritative and this document should be fixed in the same PR.
 |---|---|---|
 | Process entry, CLI, live loop | `src/final_game.cpp` | `wWinMain`, options, splash lifetime and progress wiring, borderless/windowed display mode and F11/Alt+Enter toggles, Win32 window/message loop, pointer hover/rack focus, timer pacing, mouse/keyboard handling, F12 save, offscreen capture orchestration (`BuildCaptureState`, `RenderAndCompose`), logging. |
 | Startup splash | `src/splash_screen.h/.cpp`, `src/startup_progress.h`, `assets/splash/*` | Separate lightweight Win32/GDI splash window (own class `FirelightSplash`), cached static layer plus fast changing footer, progress sink interface, JPEG backdrop compiled as RCDATA 201 outside the runtime pack. With a sink attached, HLSL compilation runs on a worker while the UI thread pumps messages. |
-| Gameplay and thermal session | `src/final_session.h/.cpp` | Owns `world::World`; `Gathering → ReadyToIgnite → Burning → BurnedOut` (and back to `ReadyToIgnite` for a fresh pile on a cold hearth); point-select (`SpareAtRay`/`TryPickSpare`/`TryPickAtRay`), hover id, aim/release; seeded jitter and throw dither; enrollment of fresh logs only; **mass-sized per-log durations fixed at enrollment**; heat/burn progress; consumed/terminal ash state; ember cooling and rekindle; `RefillRack()` (R: re-seat and recycle rack-origin logs, never reset the world); contact weights feeding heat and fire roots; flame/spark/light inputs; HUD counts and session queries. |
-| Physics world | `src/stage4_physics.h/.cpp` | Jolt init/shutdown, static world colliders (hearth slab, floor, etc.), 15 dynamic log bodies (12 rack spares + 3 starting hearth logs), convex hull creation/rebuild, held-body handling, fixed stepping, contacts and sleep, `burnDeformFor`, `setLogBurn`, `raycastLog` against each live hull, `respawnRackLog` recycling, collider metrics/tight bounds, deterministic queries. |
+| Gameplay and thermal session | `src/final_session.h/.cpp` | Owns `world::World`; `Gathering → ReadyToIgnite → Burning → BurnedOut` (and back to `ReadyToIgnite` for a fresh pile on a cold hearth); point-select (`SpareAtRay`/`TryPickSpare`/`TryPickAtRay`), hover id, aim/release; seeded jitter and throw dither; enrollment of fresh logs only; **mass-sized per-log durations fixed at enrollment**; heat/burn progress; the **shared 32 s collapse-wave scheduler** (`SyncBurnShapes`), the **fire-root emission budget** (`UpdateFireRoots`), and the canonical placement of the 15 log bodies (rack spares on the three niche shelves, 5 / 4 / 3); consumed/terminal ash state; ember cooling and rekindle; `RefillRack()` (R: re-seat and recycle rack-origin logs, never reset the world); contact weights feeding heat and fire roots; flame/spark/light inputs; HUD counts and session queries. |
+| Physics world | `src/stage4_physics.h/.cpp` | Jolt init/shutdown, static world colliders (hearth slab 1005, floor 1001, walls, the three niche shelf slabs 1010/1015/1016), 15 dynamic log bodies (12 rack spares + 3 starting hearth logs), convex hull creation/rebuild, held-body handling, fixed stepping, contacts and sleep, `burnDeformFor`, `setLogBurn(id, t, applyWhileAwake=false)`, `raycastLog` against each live hull, `respawnRackLog` recycling, soft-ash restitution and the per-step `absorbSoftAshContacts()` velocity brake, collider metrics/tight bounds, deterministic queries. |
 | Shared frame types | `src/final_frame.h` | Plain structs passed from session to renderer (`LogPose`, `GameRenderState`, fire roots/flames/sparks/lights, body dims, etc.). |
-| Renderer | `src/final_renderer.h/.cpp` | Device/swap-chain creation with D3D11 hardware → WARP fallback, WIC texture loading, runtime HLSL compilation, CMake-independent shaders/resources, camera, rack/mesh geometry, log drawing, fire/char/environment passes, lighting and HUD composition. |
-| Shaders | `src/firelight_render.hlsl`, `log_burn_char.hlsl`, `contact_fire.hlsl`, `env_render.hlsl`, `legacy_fire.hlsl`, `hud_overlay.hlsl` | Vertex deformation, PBR-ish scanned-material sampling, char/cinder skin and ember fissures, contact-rooted flame tongues, environment/brick/ash shading, HUD layer. The main shader includes the others. |
+| Renderer | `src/final_renderer.h/.cpp` | Device/swap-chain creation with D3D11 hardware → WARP fallback, WIC texture loading, runtime HLSL compilation, CMake-independent shaders/resources, camera, niche shelf/mesh geometry (9 `RackBoxDraw` boards, kind 7), log drawing, fire/char/environment passes, lighting and HUD composition. |
+| Shaders | `src/firelight_render.hlsl`, `log_burn_char.hlsl`, `contact_fire.hlsl`, `env_render.hlsl`, `legacy_fire.hlsl`, `hud_overlay.hlsl` | Vertex deformation, PBR-ish scanned-material sampling, char/cinder skin and ember fissures, contact-rooted flame tongues, environment/brick/ash shading, the arched wood niche shell/archivolt/corbels in `env_render.hlsl`, shelf/wood shading and recessed-rack attenuation in `firelight_render.hlsl`, HUD layer. The main shader includes the others. |
 | HUD | `src/final_hud.h/.cpp` | GDI+ text/panels/rounded plaques/status timer; caches static layers and redraws time-varying HUD at a throttled rate; real counts from `GameSession`. |
 | Embedded assets | `src/embedded_assets.h/.cpp` | Locate RCDATA resource 101, validate the FLPAK1 archive, unpack/verify into a content-addressed cache, support explicit asset-root override, atomic-ish cache handling, diagnostics. |
 | Backend diagnostic | `src/backend_probe.h/.cpp` | Formats the static physics/render policy lines: Jolt physics on CPU and hardware-first-then-WARP rendering. Performs no hardware, adapter, or driver probing. |
 | Hull source data | `src/splitwood_collision.h` | Extreme vertices derived from split-wood meshes, used to construct Jolt `ConvexHullShape`s with the same mesh-to-body mapping as rendering. |
 | Build and pack | `build.ps1`, `scripts/pack_assets.py`, `artifacts/runtime-bundle.json` | Resolve MSVC/SDK via `vcvars64.bat`, compile `/std:c++20 /O2 /MT`, run packer + `rc.exe` for the runtime pack and the separate splash resource, link static Jolt, compile native test, drop large intermediate resource objects. Packer validates/serializes the 54 runtime files. |
-| Tests and tools | `tests/session_selftest.cpp`, `tests/live_e2e.py`, `tests/i18n_e2e.py`, `tests/shell_contract.py`, `tests/warp_live_smoke.py`, `tools/proj.py`, `tools/shell_probe.py`, `tools/make_gif.py` | Native deterministic checks (98); real-window posted-input E2E (46) and forced-WARP smoke; splash/fullscreen/focus shell contract (46); localisation E2E in RU/EN (lang/captures/splash/hover); camera projection for aim coordinates; external window observer; GIF encoding from real frames. |
+| Tests and tools | `tests/session_selftest.cpp`, `tests/fire_wave_flash.py`, `tests/rack_niche_probe.cpp`, `tests/rack_ray_probe.cpp`, `tests/hearth_probe.cpp`, `tests/live_e2e.py`, `tests/i18n_e2e.py`, `tests/shell_contract.py`, `tests/warp_live_smoke.py`, `tools/proj.py`, `tools/shell_probe.py`, `tools/make_gif.py` | Native deterministic checks (100); real 12-frame ROI fire-wave regression; diagnostic-only niche/hearth probes (not in the exe); real-window posted-input E2E (46) and forced-WARP smoke; splash/fullscreen/focus shell contract (46); localisation E2E in RU/EN (lang/captures/splash/hover); camera projection for aim coordinates; external window observer; GIF encoding from real frames. |
 | Runtime assets | `assets/splitwood/models/**`, `assets/log_model/**` | Four split-wood variants and generated baked maps, round-log mesh, PBR scans and provenance scripts/manifests. |
 
 `src/splitwood_collision.h` is large generated data, not hand-edited code.
 Source names retain historical module prefixes (`stage4_physics`, `final_*`)
 because this repository was extracted from an early prototype; the module
-boundaries above describe the current v0.3 architecture. Comments use feature
+boundaries above describe the current v0.4 architecture. Comments use feature
 names rather than development-stage labels.
 
 ## 3. State and data flow
@@ -115,9 +116,12 @@ names rather than development-stage labels.
   `JPH_FLOATING_POINT_EXCEPTIONS_ENABLED`, `JPH_CROSS_PLATFORM_DETERMINISTIC`,
   `JPH_USE_AVX2`, `JPH_USE_AVX`, `JPH_USE_SSE4_1`, `JPH_USE_SSE4_2`,
   `JPH_USE_LZCNT`, `JPH_USE_TZCNT`, and `JPH_USE_F16C`.
-- The world has 15 logs at reset: ids 1–12 are rack spares, ids 13–15 start in
-  the hearth. Static geometry includes the hearth slab, floor, walls/rack
-  supports as configured in `world::World`. Each log is a dynamic body with a
+- The world has 15 logs at reset: ids 1–12 are rack spares on the three niche
+  shelves (bottom row 5, middle row 4, top row 3), ids 13–15 start in the
+  hearth. Static geometry includes the hearth slab, floor, walls and the three
+  niche shelf slabs (1010 top 0.190 m / 0.042 thick, 1015 top 0.3255 m, 1016
+  top 0.4605 m; both 0.035 thick; x 0.710…1.510, z −0.520…−0.020). The old
+  cabinet boards 1011–1014 and legs are gone. Each log is a dynamic body with a
   `ConvexHullShape` derived from split-wood extreme vertices; the mesh variant
   and body transform are shared with rendering.
 - Before entering physics/gameplay, `PhysicsFpEnv()` restores the x87/SSE MXCSR
@@ -202,9 +206,29 @@ It owns:
   364.18..823.61 s. Progress is `u_i = burnClock_i / burnDuration_i`,
   `burn_i = 1 - (1 - u_i)^1.30`, consumed at `burnClock_i >= burnDuration_i`.
   `FuelEndTime()` is the maximum of `bornAt_i + burnDuration_i` over enrolled
-  logs. `SyncBurnShapes` applies every pending rebuild naturally; there is no
-  artificial one-rebuild-per-step serialization. The law is a documented
-  engineering heuristic, not measured combustion kinetics.
+  logs. `SyncBurnShapes` applies collider stages only on shared 32 s
+  wall-clock collapse waves (`kBurnWaveIntervalSec`, indexed by the global
+  `burnTime_`); every burning log snaps to its own target stage in that one
+  fixed step, later-enrolled logs join the next wave, and terminal lumps ride
+  the next wave (flushed at once when the last member is consumed). Between
+  waves the applied stage is held exactly in both collider and rendered
+  dimensions. Per-log clocks, heat, consumption deadlines and char colour
+  stay mass-sized and continuous. The duration law is a documented engineering
+  heuristic, not measured combustion kinetics.
+- **Soft ash contact:** static ash supports (room floor 1001, hearth slab 1005)
+  use zero restitution. After each physics step, an active log with a real
+  contact against 1001/1005 or an ember/ash log (applied stage >=18) has its
+  upward normal velocity scaled by 0.10, tangential by 0.80 and angular by
+  0.70; downward velocity/poses are untouched and sleep remains Jolt's. The
+  angular value was retuned from the stability branch's 0.75 for the merged
+  niche layout (see `reports/stage14-final/REPORT.md`). See
+  `absorbSoftAshContacts()` in `stage4_physics.cpp`.
+- **Fire-root emission budget:** `UpdateFireRoots` limits the rise of total
+  root emission (sum height*intensity) to 6 % per combustion second after a
+  6 s ignition ramp; real drops are immediate. This prevents Jolt's contact-
+  cache regeneration at a collapse wave (17 -> 29 roots at the 352 s wave from
+  the same logs) from multiplying visible flame brightness. Positions/seeds/
+  counts still come from real contacts; only uniform intensity scaling changes.
 - **R refill and point-select:** `RefillRack()` re-seats fresh rack-origin logs
   outside the hearth and recycles consumed rack-origin logs into pristine
   spares (coldest `emberHeat` first, then id) until 12 are back. Burning logs,
@@ -256,10 +280,30 @@ It owns:
 - **Environment floor/ash pass (v0.2):** `env_render.hlsl` ray-marches a
   hand-laid worn flagstone room floor with bevels, packed-dirt joints and
   direct contact occlusion, a shallow brick-lined firewood bay behind the
-  lower rack half (all four rack feet now stand on visible floor), sooted
+  lower half of the cabinet rack as it existed in v0.2/v0.3 (v0.4 removes the
+  cabinet and opens the arched niche there), sooted
   firebox flags and a layered grey ash bed with charcoal crumbs, powder grain
   and damp variation. It is a visual layer only: Jolt colliders/poses, the
   camera, fire/smoke code and gameplay are untouched.
+- **Arched wood niche (v0.4):** the freestanding dark-oak cabinet on four legs
+  is gone. `env_render.hlsl` ray-marches a segmental-arched niche in the right
+  wing (opening x 0.630…1.590 m, sill y 0.000, springline 0.430, rise 0.150,
+  crown 0.580, back wall z −0.520), dressed by `envNicheSurround()`: flushed
+  dressed-stone archivolt of 13 radial voussoirs with a keystone wedge and
+  two-course bed-jointed jamb stones aligned to the brick courses. Interior
+  lining is facade-aligned brick on the back wall, wrapped jamb brickwork and
+  a radial brick barrel soffit, shaded as an interior (dim cool mouth fill,
+  live fire bounce, corner/floor/arch AO). Six stepped limestone corbels are
+  added to `envPropsSDF` (two per shelf at x 0.790 / 1.466). The room floor
+  keeps its worn flagstone bond, loses the cabinet-foot AO/feet, and gains a
+  bay-depth AO gradient. `firelight_render.hlsl` `RackPS` is the niche shelf
+  wood shader (9 thick boards, kind 7: aged walnut/oak tone, 7.2 mm bevel,
+  long/end grain, fibre, wear, analytic recess AO, live fire light), and
+  `PSMain` attenuates key/fill/ambient/rim for stored spares by depth in the
+  niche (held/hearth/burning logs keep the original rig). The geometry is
+  visual SDF/ray-march plus the real Jolt shelf boxes; niche surfaces are not
+  ray-traced against each other. Measured shelf tops and spare rows are listed
+  in `reports/stage14-niche/REPORT.md` and re-probed by `tests/rack_niche_probe.cpp`.
 - **Coal/cinder shading and calmer facade (v0.3):** the late `pieceMix` in
   `firelight_render.hlsl` replaces wood-grain char read with isotropic cinder
   fields, two-octave crust plates with bump-driven normal relief, fly-ash
@@ -296,7 +340,7 @@ It owns:
   3D scene is softer than native 4K; see the v0.3 release notes for measured
   quality and pacing tradeoffs.
 - **HUD:** GDI+ draws the wordmark/status/rack caption/hint strip/panels into a
-  cached bitmap/overlay. The caption reads `v0.3 · REALISTIC FIREPLACE`; the text follows the selected English/Russian
+  cached bitmap/overlay. The caption reads `v0.4 · REALISTIC FIREPLACE`; the text follows the selected English/Russian
   UI language. Static portions are cached; burning-clock
   redraws are throttled (~10 Hz). `DrawHeldOverlay` draws the held-log marker
   while holding, or (when not holding) the point-select hover hint: a soft warm
@@ -326,12 +370,12 @@ It owns:
   - `obj/embedded_assets.rc`: `101 RCDATA "assets.pak"`;
   - `obj/embedded_pack_id.h`: pack SHA-256, file count, payload bytes, resource id;
   - informational manifest/files list in `obj/generated/`.
-  No timestamps enter the archive. v0.3 produces 54 files, 94,644,724 payload
-  bytes (+5,835 header/table; archive 94,650,559 bytes), pack SHA-256
-  `8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`
-  (cache key `8278d9552dce8c7c1077792449b39121`). The inventory is still the
+  No timestamps enter the archive. v0.4 produces 54 files, 94,661,426 payload
+  bytes (+5,835 header/table; archive 94,667,261 bytes), pack SHA-256
+  `fd732b75b00db0a0f5b8532ecb1120bf29998015a6d932736b09fc7992ea2600`
+  (cache key `fd732b75b00db0a0f5b8532ecb1120bf`). The inventory is still the
   v0.2 baseline: 52/54 match, with `firelight_render.hlsl` and
-  `env_render.hlsl` intentionally pinned at 78,249 B / 70,706 B in
+  `env_render.hlsl` intentionally pinned at 81,673 B / 83,984 B in
   `pack_assets.py`.
   The splash JPEG is NOT in this pack: `assets/splash/splash.rc` compiles it
   separately as RCDATA 201 and the link adds that second resource object.
@@ -385,20 +429,24 @@ backend remains `JoltPhysics-CPU`.
   telemetry and diagnostics, and returns 0 on success.
 - The native selftest directly compiles `final_session.cpp` + `stage4_physics.cpp`
   and drives `GameSession` deterministically, including bounds/metrics helpers.
-  v0.3 keeps 98 checks (70 earlier + 21 for mass-sized timing, R refill and
-  point-select + 7 language/catalogue). The thick-coal branch updates only the
-  measured late-burn endpoint/volume pins and envelope bounds; gates and count
-  are unchanged.
-- `tests/live_e2e.py` drives the real window (46 checks in v0.2); it starts the
-  GUI with `--windowed 1440x810`, seed 7, `FIRELIGHT_BURN_SCALE=24`.
+  v0.4 has 100 checks (v0.3's 98 plus the fire-wave telemetry gate and the
+  soft-ash landing gate; the old log-jitter gate was rewritten in place for
+  shared waves). `tests/fire_wave_flash.py` is the separate real
+  image/telemetry fire regression around one shared wave. The diagnostic-only
+  probes (`rack_niche_probe`, `rack_ray_probe`, `hearth_probe`) are not part of
+  the exe or the suite.
+- `tests/live_e2e.py` drives the real window (46 checks; the top-row pointer
+  pins and settled rack poses were re-pinned for the niche); it starts the
+  GUI with `--windowed 1440x810`, seed 7, `--lang ru`, `FIRELIGHT_BURN_SCALE=24`.
   `tools/proj.py` reproduces the renderer camera projection to pick aim points.
   `tests/shell_contract.py` + `tools/shell_probe.py` observe real Win32 window
   classes/styles/timings/foreground for the splash and fullscreen contract (46
-  checks on the final exe, including the `--lang ru` selection log).
+  checks on the final exe; title prefix `Firelight v0.4 |`, class
+  `FirelightV04Game`; the v0.4 pack hash and `burning-060` reference are pinned).
   `tests/i18n_e2e.py` covers the language log contract, paired RU/EN offscreen
   captures and splash/hover frames. `tests/warp_live_smoke.py` forces WARP
   through environment variables and reuses the `Live` driver; it was not rerun
-  for merged v0.3. `tests/perf_drive.py` drives the real 4K fullscreen window
+  for v0.4. `tests/perf_drive.py` drives the real 4K fullscreen window
   for adaptive-profile evidence; `tools/perf_scale_summary.py`,
   `tools/upscale_metrics.py` and `tools/inspect_crop.py` parse its logs and
   measure scaled-vs-native quality.

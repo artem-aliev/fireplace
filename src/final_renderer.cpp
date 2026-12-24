@@ -191,7 +191,12 @@ void buildRackVertices(const RackBoxDraw& b, RackVertex* out) {
     float bev = 0.0036f;
     int grain = 0;                       // 0 = long X, 1 = long Y, 2 = end-grain, 3 = long Z
     switch (kind) {
-        case 0: tone = { 0.262f, 0.200f, 0.144f }; bev = 0.0038f; grain = 0; break;  // shelf / tier planks
+        case 0: tone = { 0.262f, 0.200f, 0.144f }; bev = 0.0038f; grain = 0; break;  // legacy shelf / tier planks
+        // [stage14 wood niche] rough-hewn aged oak / walnut shelf boards: a
+        // darker, greyer oiled-walnut tone and a much larger worn bevel (7 mm)
+        // so the arrises catch the soft niche light.  Grain runs along X; the
+        // two short ends map to end grain in RackPS.
+        case 7: tone = { 0.232f, 0.176f, 0.128f }; bev = 0.0072f; grain = 0; break;
         case 1: tone = { 0.280f, 0.215f, 0.157f }; bev = 0.0046f; grain = 0; break;  // front lip
         case 2: tone = { 0.220f, 0.169f, 0.123f }; bev = 0.0055f; grain = 1; break;  // legs / corner posts
         case 3: tone = { 0.238f, 0.183f, 0.132f }; bev = 0.0030f; grain = 1; break;  // side / back boards

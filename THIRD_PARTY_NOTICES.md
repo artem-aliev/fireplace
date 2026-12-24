@@ -1,8 +1,11 @@
 # Third-party notices
 
-Firelight's original code and generated assets are licensed under Apache-2.0
-(see [LICENSE](LICENSE)). The components and assets below are third-party work
-and remain under their own licenses.
+Firelight's original code and generated assets are licensed under the
+source-available MIT + NO CLAUDE License (MITNC-1.0,
+SPDX-License-Identifier: LicenseRef-MITNC-1.0; see [LICENSE](LICENSE)). It is
+not an OSI-approved open-source license. The components and assets below are
+third-party work and remain under their own licenses; the MITNC-1.0 terms do
+not replace or alter those licenses.
 
 ## Jolt Physics v5.3.0
 
@@ -70,9 +73,9 @@ code, procedural shaders, or generated assets.
 Unless a file states otherwise, the Firelight C++/HLSL source, build scripts,
 tests, tools, procedural split-wood and log-generation scripts, generated
 meshes, baked maps, documentation, and screenshots/GIF are original project
-work by the Firelight authors and are licensed under Apache-2.0. The media in
-`media/` is captured from the real application executable; it is not
-third-party stock imagery.
+work by the Firelight authors and are licensed under MITNC-1.0
+(LicenseRef-MITNC-1.0). The media in `media/` is captured from the real
+application executable; it is not third-party stock imagery.
 
 ## Platform components
 

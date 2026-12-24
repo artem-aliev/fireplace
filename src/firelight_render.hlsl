@@ -483,6 +483,11 @@ float4 RackPS(RackVSOut i) : SV_Target {
     alb *= 0.62 + 0.74 * streaks;
     alb *= 0.66 + 0.62 * blotch;
     alb *= 0.78 + 0.40 * pores;
+    // [wood niche] slow weathered flow lines and fine drying checks
+    // following the fibres: the thick shelf boards read as old rough-sawn oak,
+    // not a flat oiled board.  Deterministic hash noise only.
+    float fibre = flbFbm3(float3(uv.x * 58.0, uv.y * 2.4, seed * 13.0) + 1.7, 929u, 3);
+    alb *= 0.86 + 0.28 * fibre;
     // end grain: concentric growth rings (pegs and the ends of boards)
     if (gmode == 2) {
         float rr = length((uv - float2(0.5, 0.5)) * float2(1.0, 0.92));
@@ -510,54 +515,85 @@ float4 RackPS(RackVSOut i) : SV_Target {
     float3 T = normalize(cross(B, N));
     float3 Nw = normalize(N * max(nm.z, 0.15) + T * nm.x + B * nm.y);
     float roughMap = gRough.Sample(gSamp, uv).r;
-    float rough = saturate(0.46 + 0.42 * roughMap + 0.10 * blotch - 0.12 * edge);
-    float sheen = 0.22 + 0.22 * edge;                        // soft hand-rubbed finish
+    // weathered matte shelf timber (softer, drier) with slightly smoother worn arrises
+    float rough = saturate(0.54 + 0.36 * roughMap + 0.08 * blotch - 0.10 * edge);
+    float sheen = 0.12 + 0.18 * edge;                        // dry rough-sawn finish, not lacquer
 
-    // ---- analytic contact occlusion inside the case --------------------------------
+    // ---- [wood niche] analytic recess occlusion -----------------------------
+    // The rack is no longer a cabinet: all timber boards are thick shelves built
+    // into the arched wall niche (env_render.hlsl: opening x 0.630..1.590,
+    // y 0..0.580, back wall z -0.520, facade plane z +0.035).  Shelf slabs span
+    // x 0.710..1.510, z -0.520..-0.020; tops 0.190 / 0.3355 / 0.4805.  Depth 0
+    // = against the back brick, 1 = the facade plane at the mouth of the recess.
+    float nicheDepth = saturate((P.z + 0.520) / 0.555);
     float ao = i.attr.w;
-    float back = saturate((-0.155 - P.z) / 0.085);           // near the back panel
-    ao *= 1.0 - 0.42 * back * saturate(0.62 + 0.38 * N.z);
-    float nearL = saturate((0.845 - P.x) / 0.070);
-    float nearR = saturate((P.x - 1.355) / 0.070);
-    ao *= 1.0 - 0.34 * saturate(nearL + nearR) * saturate(1.0 - 0.55 * abs(N.x));
-    ao *= lerp(0.58, 1.0, saturate(0.5 + 0.5 * N.y));         // undersides sit in shade
-    ao *= lerp(0.68, 1.0, smoothstep(0.0, 0.20, P.y));        // darker toward the hearth
-    // just below a deck or tier the board is sheltered from the room key
-    float shelter = 0.0;
-    shelter += (1.0 - smoothstep(0.0, 0.075, 0.240 - P.y)) * step(P.y, 0.240);
-    shelter += (1.0 - smoothstep(0.0, 0.075, 0.347 - P.y)) * step(P.y, 0.347) * step(0.300, P.y);
-    shelter += (1.0 - smoothstep(0.0, 0.075, 0.4535 - P.y)) * step(P.y, 0.4535) * step(0.405, P.y);
-    ao *= 1.0 - 0.30 * saturate(shelter) * saturate(0.5 + 0.5 * N.z);
+    float topF = saturate(N.y);
+    float frontF = saturate(N.z);
+    float underF = saturate(-N.y);
+    float backF = saturate(-N.z);
+    // near the back brickwork the timber is trapped in the corner
+    ao *= 1.0 - 0.38 * (1.0 - smoothstep(-0.50, -0.08, P.z)) * saturate(0.55 + 0.45 * N.z);
+    // shelf ends sit 11 cm short of the jamb; that corner is sheltered as well
+    ao *= lerp(0.74, 1.0, smoothstep(0.0, 0.085, min(P.x - 0.71, 1.51 - P.x)));
+    // undersides face the dark floor: almost no skylight reaches them
+    ao *= lerp(1.0, 0.46 + 0.22 * nicheDepth, underF);
+    // exposed board tops in a narrow shelf gap: the shelf above/arch blocks
+    // most of the sky toward the back, the front lip catches the room light
+    ao *= lerp(1.0, 0.68 + 0.32 * smoothstep(0.20, 0.96, nicheDepth), topF);
+    // rear faces and the narrow joints between boards sit in contact shadow
+    ao *= 1.0 - 0.34 * backF;
+    // deeper boards are grimy, front arrises are handled by edge wear above
     ao = saturate(ao);
-    // grime collects in the shade and in the pores
-    alb *= lerp(0.80, 1.0, ao);
+    alb *= lerp(0.78, 1.0, ao);
 
-    // ---- lighting: room key/fill/backlight + live fire + contact bounce -----------
+    // ---- lighting: dim room fill reaching a recessed niche + live fire -------------
     float3 V = normalize(gCamPos.xyz - P);
     float firePresence = saturate(gMisc.w * 0.9);
     float3 skyAmb = float3(0.30, 0.35, 0.45) * 0.26;
     float3 gndAmb = float3(0.26, 0.18, 0.12) * 0.22;
     float3 hemi = lerp(gndAmb, skyAmb, saturate(0.5 + 0.5 * Nw.y));
-    float3 col = alb * (hemi * 1.15 + gndAmb * 0.30) * ao * lerp(1.0, 0.76, firePresence);
-    col += flShadeLight(Nw, V, normalize(float3(-0.42, 0.78, 0.55)), float3(1.0, 0.88, 0.74), 1.80 * lerp(1.0, 0.62, firePresence), alb, rough);
-    col += flShadeLight(Nw, V, normalize(float3(0.70, 0.15, 0.55)), float3(0.50, 0.62, 0.90), 0.24 * lerp(1.0, 0.66, firePresence), alb, rough);
-    col += flShadeLight(Nw, V, normalize(float3(0.20, 0.50, -0.85)), float3(1.0, 0.55, 0.28), 0.60 * lerp(1.0, 0.45, firePresence), alb, rough);
+    // how much of the exterior room rig actually reaches this point: the facade
+    // and the mantel overhang block the key from the deep half of the recess
+    float mouth = smoothstep(0.30, 0.96, nicheDepth);
+    float keyVis  = 0.15 + 0.55 * mouth;
+    float fillVis = 0.34 + 0.42 * mouth;
+    float ambVis  = 0.62 + 0.55 * mouth;
+    float3 col = alb * hemi * ao * ambVis * lerp(1.0, 0.86, firePresence);
+    // warm ground bounce from the flagstones / hearth reaching the lower shelf
+    col += alb * gndAmb * 0.26 * ao * lerp(1.0, 0.55, firePresence);
+    // room key from upper-left-front, heavily attenuated by the recess and
+    // weakened further once the fire is the dominant light in the room
+    col += flShadeLight(Nw, V, normalize(float3(-0.42, 0.78, 0.55)), float3(1.0, 0.88, 0.74),
+                        1.80 * keyVis * lerp(1.0, 0.62, firePresence), alb, rough);
+    // cool room fill sliding in through the opening
+    col += flShadeLight(Nw, V, normalize(float3(0.70, 0.15, 0.55)), float3(0.50, 0.62, 0.90),
+                        0.24 * fillVis * lerp(1.0, 0.66, firePresence), alb, rough);
+    // low warm bounce from the hearth masonry: lifts undersides just enough to
+    // read the carved corbel shadows and the edges of each board
+    col += flShadeLight(Nw, V, normalize(float3(-0.55, -0.20, 0.81)), float3(1.0, 0.60, 0.34),
+                        0.20 * (0.35 + 0.65 * mouth) * lerp(1.0, 0.70, firePresence), alb, rough);
+
+    // live fire lights (hearth): the open mouth of the niche lets warm light in
     float3 fireDiff = float3(0.0, 0.0, 0.0);
     [loop] for (int f = 0; f < 8; f++) {
         float3 dl = gLightPos[f].xyz - P;
         float d2 = dot(dl, dl);
         float3 L = dl * rsqrt(max(d2, 1.0e-5));
+        // firebox jamb at x ~0.47: light from the left is blocked for deep shelf
+        // points unless it enters through the arch mouth, so attenuate grazing
+        // rays toward the back of the recess a little
+        float enter = lerp(0.55, 1.0, mouth);
         float wrap = saturate(dot(Nw, L) * 0.70 + 0.30);
         float ndh = saturate(dot(Nw, normalize(L + V)));
         float spec = pow(ndh, 28.0) * (0.25 + 0.75 * edge) * 0.35;
-        fireDiff += gLightCol[f].rgb * ((wrap * wrap + spec) / (d2 + 0.045));
+        fireDiff += gLightCol[f].rgb * ((wrap * wrap + spec) * enter / (d2 + 0.045));
     }
-    col += alb * fireDiff * 0.0230 * ao;
+    col += alb * fireDiff * 0.0250 * ao;
     // [lighting] live contact-rooted bounce lights warm the bevels when burning
     {
         float3 fbd, fbs, fbb, fbr;
         fbBounceShade(Nw, V, P, alb, min(rough + 0.05, 0.995), ao, sheen * 0.5, FB_MAX_LIGHTS, fbd, fbs, fbb, fbr);
-        col += (fbd + fbs + fbb + fbr) * 0.62 * saturate(0.35 + ao);
+        col += (fbd + fbs + fbb + fbr) * 0.70 * saturate(0.35 + ao);
     }
     return float4(max(col, 0.0), 1.0);
 }
@@ -840,6 +876,26 @@ float4 PSMain(VSOut i) : SV_Target {
     float keyK = lerp(1.0, 0.60, firePresence);
     float fillK = lerp(1.0, 0.66, firePresence);
     float ambK = lerp(1.0, 0.76, firePresence);
+    // [wood niche] Rack spares now rest on thick timber shelves INSIDE
+    // the recessed arched niche (env_render.hlsl: x 0.630..1.590, crown 0.580,
+    // back wall z -0.520, facade z +0.035).  The facade, the stone arch and the
+    // shelf above block most of the exterior room rig from that stored wood.
+    // Attenuate key / fill / rim / ambient by depth in the recess for rack
+    // spares physically inside it ONLY: held logs (already out of the recess),
+    // hearth logs and burning / ash bodies keep their original lighting.
+    float nicheStore = 0.0;
+    if (gBodyXform[bid].y < 0.5 && ((fuelFlags & 3u) == 0u) && pose.w < 0.5) {
+        float nx = saturate((i.wp.x - 0.630) / 0.030) * saturate((1.590 - i.wp.x) / 0.030);
+        float nz = saturate((0.050 - i.wp.z) / 0.030);
+        float ny = saturate((0.580 - i.wp.y) / 0.030);
+        nicheStore = nx * nz * ny;
+    }
+    float nicheDepth = saturate((i.wp.z + 0.520) / 0.555);
+    float nicheMouth = smoothstep(0.20, 0.97, nicheDepth);
+    float rimK = lerp(1.0, 0.14 + 0.28 * nicheMouth, nicheStore);
+    keyK *= lerp(1.0, 0.30 + 0.50 * nicheMouth, nicheStore);
+    fillK *= lerp(1.0, 0.54 + 0.30 * nicheMouth, nicheStore);
+    ambK *= lerp(1.0, 0.64 + 0.26 * nicheMouth, nicheStore);
     float3 skyAmb = float3(0.30, 0.35, 0.45) * 0.26;
     float3 gndAmb = float3(0.26, 0.18, 0.12) * 0.22;
     float3 hemi = lerp(gndAmb, skyAmb, saturate(0.5 + 0.5 * Nw.y));
@@ -869,7 +925,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 rimDir = normalize(float3(0.20, 0.50, -0.85));
     float3 key = flShadeLight(Nw, V, keyDir, float3(1.0, 0.88, 0.74), 2.15 * keyK, a, rr);
     float3 fill = flShadeLight(Nw, V, fillDir, float3(0.50, 0.62, 0.90), 0.26 * fillK, a, rr);
-    float3 rim = flShadeLight(Nw, V, rimDir, float3(1.0, 0.55, 0.28), 0.85 * lerp(1.0, 0.45, firePresence), a, rr);
+    float3 rim = flShadeLight(Nw, V, rimDir, float3(1.0, 0.55, 0.28), 0.85 * lerp(1.0, 0.45, firePresence) * rimK, a, rr);
 
     // --- [lighting] contact-rooted fire bounce lights (b3) ---------------------
     // 12 point clusters on the flame roots + 4 short-line lights on burning log tops.

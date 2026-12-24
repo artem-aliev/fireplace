@@ -73,6 +73,40 @@ constexpr int kEmberFuseMinStage = 18;
 // pile physics before the onset is unchanged from jitter audit.
 constexpr int kEmberMaterialOnsetStage = 10;
 
+// [soft ash] The ash-covered support surfaces (room floor 1001 and the raised
+// hearth slab 1005) absorb a landing instead of bouncing it back.  Their
+// restitution is zero and the existing MIN restitution combine therefore makes
+// every log/ash contact perfectly inelastic; the wood/wall/rack values keep
+// their original cfg material.  Friction is left at cfg.friction so settled
+// piles and the scripted throws keep their established geometry.
+// The solver alone still returns a small separating velocity from penetration
+// recovery and leaves tangential/angular chatter.  After each physics step the
+// active body that was in a real contact with an ash support (1001/1005) or
+// with an ember/ash log (applied stage >= kEmberFuseMinStage) has:
+//   * its UPWARD normal velocity scaled by kAshUpwardVelocityRetain (rebound
+//     absorption).  Downward velocity is NOT touched, so gravity keeps seating
+//     a log on the ash: this can never suspend it above the floor;
+//   * tangential velocity and angular velocity scaled down by the two factors
+//     below (contact friction/damping of soft ash).
+// No position is moved and no body is frozen or put to sleep by this code:
+// Jolt's own sleep rule still decides when a body is at rest, and a body with
+// no ash contact is not touched at all.  An ash contact exists only while the
+// listener reports that pair; sleeping bodies are already at rest
+// and are skipped.
+constexpr std::uint32_t kAshRoomFloorId = 1001;
+constexpr std::uint32_t kAshHearthSlabId = 1005;
+constexpr float kSoftAshRestitution = 0.0f;
+constexpr float kAshUpwardVelocityRetain = 0.10f;
+constexpr float kAshTangentialVelocityRetain = 0.80f;
+// [v0.4 merge] 0.75 (stability branch, old cabinet rack) -> 0.70 with the niche
+// shelves/rack layout.  The moved-rack world lands the three scripted throws
+// differently under soft ash; at 0.75 the third impact rolled hearth log 14 to
+// z=0.161 (outside the ignition zone, 5 burning members).  Slightly stronger
+// angular contact damping keeps all six logs in the hearth and passes the
+// unmodified shared-wave jitter/fire gates and the soft-ash drop gate.  See
+// reports/stage14-final/REPORT.md for the measured before/after.
+constexpr float kAshAngularVelocityRetain = 0.70f;
+
 // Jolt default restitution combine is max(e1, e2); with a stage-dependent
 // restitution that would let a fresh log (0.02) or the static stone (0.02)
 // re-introduce elasticity into every contact with a coal lump (0.0).  MIN
@@ -734,7 +768,8 @@ struct World::Impl {
                                           EMotionType::Static, Layers::NON_MOVING);
         bodySettings.mUserData = id;
         bodySettings.mFriction = cfg.friction;
-        bodySettings.mRestitution = cfg.restitution;
+        bodySettings.mRestitution = (id == kAshRoomFloorId || id == kAshHearthSlabId)
+                                        ? kSoftAshRestitution : cfg.restitution;
         Body *body = bodyInterface->CreateBody(bodySettings);
         if (body == nullptr) {
             setError(std::string("failed to allocate static body: ") + label);
@@ -765,27 +800,24 @@ struct World::Impl {
         addStaticBox(1004, "hearth_back_wall", { -hw - ht, f, cfg.hearthBackZ - ht },
                      { hw + ht, cfg.wallTopY, cfg.hearthBackZ });
 
+        // [stage14 wood niche] Three horizontal timber shelves recessed into the
+        // arched niche in the wall to the right of the fireplace.  The old
+        // standalone cabinet (base deck, left/right side boards, back board,
+        // front lip) is gone: nothing of the rack stands on the room floor and
+        // no static collider rises above a shelf top.  Each collider is exactly
+        // the slab the renderer draws as thick rough boards (final_session.cpp
+        // buildRackShelves) - x 0.750..1.550, z -0.520..-0.020.
         const float cx = cfg.rackCenterX;
         const float rw = cfg.rackHalfWidth;
-        const float bt = cfg.rackBoardThickness;
         const float sy = cfg.rackShelfY;
-        const float z0 = cfg.rackBackZ;
-        const float z1 = cfg.rackFrontZ;
-        const float zMin = z0 - bt;
-        const float zMax = z1 + bt;
-        addStaticBox(1010, "rack_shelf", { cx - rw - bt, sy - cfg.rackShelfThickness, zMin },
-                     { cx + rw + bt, sy, zMax });
-        addStaticBox(1011, "rack_left_board", { cx - rw - bt, sy, zMin },
-                     { cx - rw, sy + cfg.rackSideHeight, zMax });
-        addStaticBox(1012, "rack_right_board", { cx + rw, sy, zMin },
-                     { cx + rw + bt, sy + cfg.rackSideHeight, zMax });
-        addStaticBox(1013, "rack_back_board", { cx - rw, sy, z0 - bt },
-                     { cx + rw, sy + cfg.rackBackHeight, z0 });
-        addStaticBox(1014, "rack_front_lip", { cx - rw, sy, z1 },
-                     { cx + rw, sy + cfg.rackLipHeight, z1 + bt });
-        // [splitwood] Two internal slats make the three rack rows real,
-        // separate supports.  Their top surfaces meet the initial bottom of each
-        // upper row (row pitch + same tiny clearance used for row placement).
+        const float zMin = cfg.rackBackZ;
+        const float zMax = cfg.rackFrontZ;
+        addStaticBox(1010, "rack_shelf", { cx - rw, sy - cfg.rackShelfThickness, zMin },
+                     { cx + rw, sy, zMax });
+        // [splitwood] Two slatted tiers make the three rack rows real, separate
+        // supports.  Their top surfaces meet the initial bottom of each upper
+        // row (row pitch + the same tiny clearance used for row placement); the
+        // thick tier slabs end well above the tallest log of the row below.
         const float t1Top = sy + cfg.rackRowPitch + 0.0005f;
         const float t2Top = sy + 2.0f * cfg.rackRowPitch + 0.0005f;
         addStaticBox(1015, "rack_tier1_shelf", { cx - rw, t1Top - cfg.rackTierThickness, zMin },
@@ -1177,6 +1209,63 @@ struct World::Impl {
         }
     }
 
+    // [soft ash] Per-step absorption for active logs in a real support contact
+    // with the ash-covered floor/hearth (1001/1005) or with an ember/ash log.
+    // Only velocities are scaled: pose, shape, mass and activation are
+    // untouched, and downward velocity is left entirely to gravity/solver so a
+    // log cannot hover on a speculative contact.  See the constants above.
+    void absorbSoftAshContacts()
+    {
+        std::uint32_t ashMask = 0;
+        const auto ashStatic = [](std::uint32_t id) {
+            return id == kAshRoomFloorId || id == kAshHearthSlabId;
+        };
+        const auto emberLog = [this](std::uint32_t id) {
+            if (id < 1u || id > 15u)
+                return false;
+            const LogRecord *o = findLog(id);
+            return o != nullptr && o->burnStage >= kEmberFuseMinStage;
+        };
+        for (const Contact &c : contacts) {
+            if (ashStatic(c.bodyB) && c.bodyA >= 1u && c.bodyA <= 15u)
+                ashMask |= (1u << (c.bodyA - 1u));
+            if (ashStatic(c.bodyA) && c.bodyB >= 1u && c.bodyB <= 15u)
+                ashMask |= (1u << (c.bodyB - 1u));
+            if (c.bodyA >= 1u && c.bodyA <= 15u && c.bodyB >= 1u && c.bodyB <= 15u) {
+                if (emberLog(c.bodyA))
+                    ashMask |= (1u << (c.bodyA - 1u));
+                if (emberLog(c.bodyB))
+                    ashMask |= (1u << (c.bodyB - 1u));
+            }
+        }
+        if (ashMask == 0u)
+            return;
+        for (std::uint32_t id : order) {
+            if ((ashMask & (1u << (id - 1u))) == 0u)
+                continue;
+            LogRecord *rec = findLog(id);
+            if (rec == nullptr || rec->held || !rec->inWorld || rec->fused)
+                continue;
+            if (!bodyInterface->IsActive(rec->body))
+                continue;                             // asleep = already quiet
+            BodyLockWrite lock(physics.GetBodyLockInterface(), rec->body);
+            if (!lock.Succeeded())
+                continue;
+            MotionProperties *mp = lock.GetBody().GetMotionProperties();
+            if (mp == nullptr)
+                continue;
+            Vec3J v = mp->GetLinearVelocity();
+            Vec3J w = mp->GetAngularVelocity();
+            if (v.GetY() > 0.0f)
+                v.SetY(v.GetY() * kAshUpwardVelocityRetain);
+            v.SetX(v.GetX() * kAshTangentialVelocityRetain);
+            v.SetZ(v.GetZ() * kAshTangentialVelocityRetain);
+            w *= kAshAngularVelocityRetain;
+            mp->SetLinearVelocity(v);
+            mp->SetAngularVelocity(w);
+        }
+    }
+
     // [collapse] Fuse consumed (stage 20) lumps into the ash bed once
     // they are at rest AND anchored to the hearth: they touch static scene
     // geometry directly, or another lump that is already fused.  A consumed
@@ -1534,7 +1623,7 @@ std::uint32_t World::fusedLogCount() const noexcept
     return impl_ ? static_cast<std::uint32_t>(impl_->fusedCount) : 0u;
 }
 
-bool World::setLogBurn(std::uint32_t logId, float consumed)
+bool World::setLogBurn(std::uint32_t logId, float consumed, bool applyWhileAwake)
 {
     if (!impl_)
         return false;
@@ -1555,7 +1644,7 @@ bool World::setLogBurn(std::uint32_t logId, float consumed)
         return true;                      // staged collapse is monotone: never grows back
     const int pending = wantStage - rec->burnStage;
     const bool finalCollapse = (t >= 1.0f && rec->burnStage < kBurnStageCount);
-    if (!finalCollapse && rec->inWorld) {
+    if (!finalCollapse && rec->inWorld && !applyWhileAwake) {
         // Hysteresis gate: the next stage is applied only to a body at rest, so
         // the pile is not re-awakened while it is still settling from the
         // previous stage.  A body that stays awake (sliding/rolling/falling)
@@ -1686,6 +1775,7 @@ bool World::step()
     impl_->contacts = impl_->contactCollector.takeSorted();
     ++impl_->stepIndexValue;
     impl_->noteContacts();
+    impl_->absorbSoftAshContacts();
     impl_->fuseAnchoredEmbers();
     StepStats stats;
     stats.stepIndex = impl_->stepIndexValue;

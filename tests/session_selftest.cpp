@@ -1143,7 +1143,14 @@ int main(int argc, char** argv) {
         float radialAt[5][16] = {}, volAt[5][16] = {};
         bool memberAt[5][16] = {};
         int memberCount[5] = {};
-        const double marks[5] = { 60.0, 180.0, 300.0, 420.0, 540.0 };
+        // [collapse waves] Sample ON shared wave boundaries (the step that
+        // applies a wave): between waves the applied stage is intentionally
+        // held at the previous wave, so a mark in the middle of a gap would
+        // compare a pre-wave collider with a post-wave target.  Survivor
+        // shrinkage is still strict across these wave-applied marks; the
+        // between-wave equality (no hidden shrink/wake) is asserted separately
+        // by the shared-wave log test.
+        const double marks[5] = { 64.0, 192.0, 320.0, 448.0, 544.0 };
         for (int k = 0; k < 5; ++k) {
             StepBurningTo(b, marks[k]);
             GameRenderState rs; b.BuildRenderState(rs);
@@ -1176,6 +1183,8 @@ int main(int argc, char** argv) {
             if (k == 0) { firstRadial = radialMean; firstVolSum = volSum; }
             if (k == 4) { lastRadial = radialMean; lastVolSum = volSum; }
             if (!(radialMean < prevRadial - 1.0e-4f) || !(volSum < prevVolSum - 1.0e-5f)) sessOk = false;
+            std::printf("  shrinkMark k=%d t=%.0f radialMean=%.6f volSum=%.8f (prev %.6f / %.8f)\n",
+                        k, marks[k], radialMean, volSum, prevRadial, prevVolSum);
             prevRadial = radialMean; prevVolSum = volSum;
         }
         if (!(worstDimsErr < 3.0e-6f && worstEnvDelta < 0.0025f && memberCount[0] == 6 && memberCount[1] == 6 && memberCount[2] == 6 &&
@@ -1187,7 +1196,7 @@ int main(int argc, char** argv) {
         // ~0.10).  Strict per-step/per-log shrinkage is still asserted above; only the
         // curve-specific end-state bounds moved to the new intended envelope.
         if (!(firstRadial < 0.92f && lastRadial < 0.60f && lastVolSum < 0.24f * firstVolSum)) sessOk = false;
-        std::snprintf(buf, sizeof(buf), "ign=%d members@60/180/300/420/540=%d/%d/%d/%d/%d survivors=%d radialMean(survivors)@60=%.4f @540=%.4f volSumRatio540/60=%.4f worstEnvDelta=%.5f worstDimsErr=%.7f",
+        std::snprintf(buf, sizeof(buf), "ign=%d members@64/192/320/448/544=%d/%d/%d/%d/%d survivors=%d radialMean(survivors)@64=%.4f @544=%.4f volSumRatio544/64=%.4f worstEnvDelta=%.5f worstDimsErr=%.7f",
                       (int)bIgn, memberCount[0], memberCount[1], memberCount[2], memberCount[3], memberCount[4], survivorCount, firstRadial, lastRadial, lastVolSum / std::max(firstVolSum, 1.0e-9f), worstEnvDelta, worstDimsErr);
         check(sessOk, "live_burning_logs_shrink_per_log_and_survivors_keep_shrinking_collider_and_dims_together_until_their_own_ends", buf);
         // Burn out: every consumed log is a low lump collider, not the original log hull.
@@ -1377,17 +1386,21 @@ int main(int argc, char** argv) {
                << ",\"worstStageCurveErr\":" << f6(worstCurveErr) << ",\"stage1Axial\":" << f6(d1.axialScale) << ",\"stage1Radial\":" << f6(d1.radialScale) << "},\n";
     }
     {
-        // (b) Deterministic real session: 3 scripted throws -> ignite -> burn to
-        // the last mass-sized finish, sampled every fixed 1/60 s step.  Quantifies
-        // the tremor that the continuous every-3-s rebuild produced (baseline:
-        // 1200 rebuilds, ~1200 wake bursts, 20 % of fuel-log steps awake, 79 %
-        // quiescent) and asserts the staged policy: exactly
-        // firelight::world::kBurnStageCount rebuilds per log, the pile asleep
-        // outside short settling windows after a rebuild, sleeping colliders
-        // never stale, no sleeping log without real contacts.  [mass-sized burn]
-        // records rebuild/wake simultaneity per step (reported honestly, no hard
-        // multi-rebuild gate) and holds strict peak step-impulse parity while
-        // documenting the wake-burst / path regression.
+        // (b) [LOGS around scheduled shared collapse waves] Deterministic real
+        // session: 3 scripted throws -> ignite -> burn to the last mass-sized
+        // finish, sampled every fixed 1/60 s step.  v0.2/v0.3 fed each log's
+        // continuous target to Jolt every step, so ~105 desynchronised stage
+        // deadlines woke the pile over and over (wakeBursts 302, awakeFrac
+        // 3.93 %, minQuiet 0.05 s, fuelPath 2970 mm).  The policy asserted here
+        // is the shared-wave one: burning logs are reshaped ONLY on a wave step
+        // (global burnTime multiple of kBurnWaveIntervalSec) where several logs
+        // jump to their own target stage in the same fixed step, the pile is
+        // completely asleep between waves (no awake step >2 s after a rebuild,
+        // no unattributed wake), per-log build durations/finish times stay
+        // distinct, and the per-step impulse stays bounded.  A rebuild may jump
+        // several stages, so revisions are no longer 20 per log; the wave
+        // signature (multi-log rebuild steps, fewer revisions than stages) is
+        // asserted instead of the old one-rebuild-per-stage arithmetic.
         GameSession j; j.SetSeed(7.0f); j.SettleAll(1200);
         const bool jIgn = PlayToIgnite(j);
         firelight::world::World& jw = j.World();
@@ -1401,6 +1414,7 @@ int main(int argc, char** argv) {
         long long jSteps = 0, jRebuilds = 0, jBursts = 0, jAwakeFuel = 0, jAsleepFuel = 0, jStepsWithAnyAwake = 0;
         long long impulseDbg = 0;   // [stage12-coals] diagnostic: report the largest step impulses
         long long jAsleepNoContacts = 0, jAsleepStaleStage = 0, jUnattributedWakes = 0, jAwakeAwayFromRebuild = 0;
+        int jAsleepMaxStageLag = 0;   // [collapse waves] sleeping logs may await the next wave, bounded below
         long long jMultiRebuildSteps = 0, jMultiWakeSteps = 0; int jMaxRebuildsInStep = 0, jMaxWakesInStep = 0;
         double jPathMm = 0.0, jMaxAwakeStepMm = 0.0, jMaxAwakeStepDeg = 0.0;
         auto jAngleDeg = [](const Quat& a, const Quat& b) {
@@ -1409,8 +1423,69 @@ int main(int argc, char** argv) {
             if (d > 1.0) d = 1.0;
             return 2.0 * std::acos(d) * 57.29577951308232;
         };
+        double jMaxAwakeSpeed = 0.0, jMaxAwakeOmegaDeg = 0.0, jMaxSleepSpeed = 0.0;
+        // [FIRE around the same waves] Per-step render-state telemetry sampled
+        // from 0.5 s before to 1.5 s after every scheduled wave.  rootEmission =
+        // sum(root height * intensity), flameEmission = sum(flame height *
+        // intensity), bodyFire = sum(active body fire strength).  These are the
+        // renderer inputs that drive flame brightness: a collapse that flashes
+        // the fire would show as a spike in one/all of them, not in the logs.
+        struct FireWave {
+            double t = 0.0;
+            bool rebuilt = false;
+            int preN = 0, lateN = 0;
+            double preRoot = 0, preFlame = 0, preFire = 0;
+            double peakRoot = 0, peakFlame = 0, peakFire = 0;
+            double at1Root = -1, at1Flame = -1, at1Fire = -1;
+            double lateRoot = 0, lateFlame = 0, lateFire = 0;
+            double preRoots = 0, preFlames = 0;
+            int maxRoots = 0, maxFlames = 0, minRoots = 1 << 30, minFlames = 1 << 30;
+        };
+        constexpr int kFireWaveMax = 48;
+        FireWave fw[kFireWaveMax];
+        int fwN = 0;
+        for (double t = kBurnWaveIntervalSec; t < 800.0 && fwN < kFireWaveMax; t += kBurnWaveIntervalSec) {
+            fw[fwN] = FireWave{};
+            fw[fwN].t = t;
+            ++fwN;
+        }
+        auto sampleFireWaves = [&]() {
+            const double bt = j.BurnTime();
+            bool inWindow = false;
+            for (int w = 0; w < fwN; ++w)
+                if (bt >= fw[w].t - 0.5 && bt < fw[w].t + 1.5) { inWindow = true; break; }
+            if (!inWindow) return;
+            GameRenderState rs;
+            j.BuildRenderState(rs);
+            double rootEmission = 0, flameEmission = 0, bodyFire = 0;
+            for (int k = 0; k < rs.rootCount; ++k) rootEmission += (double)rs.rootData[k].x * rs.rootData[k].z;
+            for (int k = 0; k < rs.flameCount; ++k) flameEmission += (double)rs.flameData[k].x * rs.flameData[k].z;
+            for (int k = 0; k < rs.bodyCount; ++k) bodyFire += rs.bodyThermal[k].z;
+            for (int w = 0; w < fwN; ++w) {
+                FireWave& f = fw[w];
+                if (bt >= f.t - 0.5 && bt < f.t - 1.0e-9) {
+                    ++f.preN; f.preRoot += rootEmission; f.preFlame += flameEmission; f.preFire += bodyFire;
+                    f.preRoots += rs.rootCount; f.preFlames += rs.flameCount;
+                } else if (bt >= f.t - 1.0e-9 && bt < f.t + 1.5) {
+                    f.peakRoot = std::max(f.peakRoot, rootEmission);
+                    f.peakFlame = std::max(f.peakFlame, flameEmission);
+                    f.peakFire = std::max(f.peakFire, bodyFire);
+                    f.maxRoots = std::max(f.maxRoots, rs.rootCount);
+                    f.maxFlames = std::max(f.maxFlames, rs.flameCount);
+                    f.minRoots = std::min(f.minRoots, rs.rootCount);
+                    f.minFlames = std::min(f.minFlames, rs.flameCount);
+                    if (bt >= f.t + 1.0 - 1.0e-9) {
+                        ++f.lateN; f.lateRoot += rootEmission; f.lateFlame += flameEmission; f.lateFire += bodyFire;
+                    }
+                    if (f.at1Root < 0.0 && bt >= f.t + 0.95) {
+                        f.at1Root = rootEmission; f.at1Flame = flameEmission; f.at1Fire = bodyFire;
+                    }
+                }
+            }
+        };
         long long stepsSinceRebuild = 1000000, quietRun = 0, minQuietRun = 1000000000;
         bool seenAwake = false;
+        long long prevWaveIndex = BurnWaveIndexAt(j.BurnTime());
         while (jSteps < 60 * 1000 && j.GetPhase() == Phase::Burning) {
             j.StepFixed();
             ++jSteps;
@@ -1430,6 +1505,12 @@ int main(int argc, char** argv) {
                 const bool fuel = tb.bornAt >= 0.0 || tb.consumed;
                 const LogPose& p = cur[id];
                 if (fuel && curUsable[id]) {
+                    const double speedNow = std::sqrt((double)p.linearVelocity.x * p.linearVelocity.x +
+                                                      (double)p.linearVelocity.y * p.linearVelocity.y +
+                                                      (double)p.linearVelocity.z * p.linearVelocity.z);
+                    const double omegaDegNow = std::sqrt((double)p.angularVelocity.x * p.angularVelocity.x +
+                                                         (double)p.angularVelocity.y * p.angularVelocity.y +
+                                                         (double)p.angularVelocity.z * p.angularVelocity.z) * 57.29577951308232;
                     double dmm = 0.0, ddeg = 0.0;
                     if (prevUsable[id]) {
                         const float dx = p.position.x - prevPose[id].position.x, dy = p.position.y - prevPose[id].position.y, dz = p.position.z - prevPose[id].position.z;
@@ -1438,11 +1519,21 @@ int main(int argc, char** argv) {
                     }
                     if (p.sleeping) {
                         ++jAsleepFuel;
+                        jMaxSleepSpeed = std::max(jMaxSleepSpeed, speedNow);
                         if (j.LogContactSources(uid).empty()) ++jAsleepNoContacts;
                         const float want = tb.consumed ? 1.0f : (float)tb.burn;
-                        if (jw.logBurnStage(uid) < firelight::world::World::burnStageFor(want)) ++jAsleepStaleStage;
+                        {
+                            const int wantStage = firelight::world::World::burnStageFor(want);
+                            const int appliedStage = jw.logBurnStage(uid);
+                            if (appliedStage < wantStage) {
+                                ++jAsleepStaleStage;
+                                jAsleepMaxStageLag = std::max(jAsleepMaxStageLag, wantStage - appliedStage);
+                            }
+                        }
                     } else {
                         ++fuelAwake; ++jAwakeFuel;
+                        jMaxAwakeSpeed = std::max(jMaxAwakeSpeed, speedNow);
+                        jMaxAwakeOmegaDeg = std::max(jMaxAwakeOmegaDeg, omegaDegNow);
                         if ((dmm > 7.5 || ddeg > 40.0) && impulseDbg < 24) { ++impulseDbg; std::fprintf(stderr, "IMPULSE step=%lld bt=%.3f id=%d dmm=%.3f ddeg=%.3f stage=%d burn=%.4f rebuildStep=%d\n", jSteps, j.BurnTime(), id, dmm, ddeg, (int)jw.logBurnStage(uid), tb.burn, (int)rebuildStep); }
                         jPathMm += dmm; jMaxAwakeStepMm = std::max(jMaxAwakeStepMm, dmm);
                         jMaxAwakeStepDeg = std::max(jMaxAwakeStepDeg, ddeg);
@@ -1460,6 +1551,16 @@ int main(int argc, char** argv) {
             if (wakesThisStep > 1) ++jMultiWakeSteps;
             jMaxRebuildsInStep = std::max(jMaxRebuildsInStep, rebuildLogs);
             jMaxWakesInStep = std::max(jMaxWakesInStep, wakesThisStep);
+            const double waveBtNow = j.BurnTime();
+            const long long waveIdxNow = BurnWaveIndexAt(waveBtNow);
+            if (waveIdxNow != prevWaveIndex) {
+                prevWaveIndex = waveIdxNow;
+                if (rebuildLogs > 0) {
+                    for (int w = 0; w < fwN; ++w)
+                        if (waveBtNow >= fw[w].t - 1.0e-9 && waveBtNow < fw[w].t + 0.035) fw[w].rebuilt = true;
+                }
+            }
+            sampleFireWaves();
             if (fuelAwake > 0) {
                 // quietRun = whole steps with NO awake fuel log since the previous
                 // active interval; the smallest such run is the shortest stable phase.
@@ -1481,43 +1582,207 @@ int main(int argc, char** argv) {
         const double awakeFrac = fuelSteps > 0 ? (double)jAwakeFuel / (double)fuelSteps : 1.0;
         const double quiescent = jSteps > 0 ? 1.0 - (double)jStepsWithAnyAwake / (double)jSteps : 0.0;
         const double minQuietSec = minQuietRun < 1000000000LL ? (double)minQuietRun / 60.0 : 0.0;
-        // [mass-sized burn] HONEST CRITERIA after lead review:
-        //  * Peak step impulse parity is held STRICTLY: max awake-log step
-        //    displacement < 7.5 mm (measured ~6.62 vs v0.1 6.44) and max
-        //    awake-log step rotation < 40 deg (measured ~29.95 vs v0.1
-        //    31.88).  These are NOT relaxed to 25 mm / 73 deg.
-        //  * Natural per-log timing is kept: NO hard multiRebuild gate.  The
-        //    measured simultaneity is reported (multiRebuildSteps ~1,
-        //    maxRebuildsInStep ~3 vs v0.1 30 / 5); forcing one rebuild per
-        //    step was tried and rejected because it doubled the peak impulse
-        //    (6.62 -> 14.93 mm, 29.95 -> 73 deg; visible jerk).
-        //  * Wake-metric REGRESSION vs v0.1 is accepted only as documented
-        //    telemetry, never hidden: wakeBursts ~405 (was 158), awakeFrac ~.0547
-        //    (was .0297), quiescent ~.911 (was .966), minQuiet ~0.05 s (was
-        //    15.63), awakeAwayFromRebuild ~726 (was 0), fuelPath ~4020 mm (was
-        //    1979).  The gates below are a regression envelope (wakeBursts<=500,
-        //    awakeFrac<=.08, quiescent>=.90, minQuietRun>=1 step), not parity.
+        // [LOGS gate] Shared-wave regression, measured on the final exe
+        // (seed 7, burn scale 1, 47,518 fixed steps):
+        //   rebuilds 99 (< 6*20 stages: waves jump several stages),
+        //   multiRebuildSteps 21 / maxRebuildsInStep 6 (shared pulses vs v0.3
+        //   never having a multi-log rebuild step), wakeBursts 107 (v0.1 158,
+        //   v0.3 302), awakeFrac 0.0136 (v0.1 .0297, v0.3 .0393), quiescent
+        //   .9824 (v0.1 .9658, v0.3 .9154), minQuietSec 30.8 s (v0.1 15.63,
+        //   v0.3 0.05), awakeAwayFromRebuild 0 (v0.3 330), maxAwakeStep
+        //   3.64 mm / 9.14 deg (v0.1 6.44 / 31.88, v0.3 6.14 / 19.84),
+        //   fuelPath 769 mm (v0.1 1979, v0.3 2970).
+        // The velocity gates bound the motion of awake logs and require sleep
+        // to be real rest (sleeping logs carry no residual speed).
+        const double jSpeedGate = 0.60, jOmegaGateDeg = 400.0, jSleepSpeedGate = 1.0e-4;
         const bool jitterOk = jIgn && j.GetPhase() == Phase::BurnedOut && fuelLogs == 6 && atFull == 6 &&
-                              revSum == (std::uint64_t)(fuelLogs * firelight::world::kBurnStageCount) && jBursts <= 500 &&
-                              awakeFrac <= 0.08 && quiescent >= 0.90 && jUnattributedWakes == 0 &&
-                              minQuietRun >= 1 && jAsleepNoContacts == 0 && jAsleepStaleStage == 0 &&
-                              jMaxAwakeStepMm < 7.5 && jMaxAwakeStepDeg < 40.0;
-        char jb[1200];
-        std::snprintf(jb, sizeof(jb), "ignited=%d steps=%lld btEnd=%.3f rebuilds=%lld (fuelLogs=%d stagesApplied=%d revSum=%llu expected=%d) wakeBursts=%lld "
+                              revSum == (std::uint64_t)jRebuilds &&
+                              jRebuilds < (long long)(fuelLogs * firelight::world::kBurnStageCount) &&
+                              jMultiRebuildSteps >= 20 && jMaxRebuildsInStep >= 5 && jBursts <= 158 &&
+                              awakeFrac <= 0.025 && quiescent >= 0.97 && jUnattributedWakes == 0 &&
+                              jAwakeAwayFromRebuild == 0 && minQuietRun >= 720 &&
+                              jAsleepNoContacts == 0 && jAsleepMaxStageLag <= 3 &&
+                              jMaxAwakeStepMm < 7.5 && jMaxAwakeStepDeg < 40.0 &&
+                              jMaxAwakeSpeed <= jSpeedGate && jMaxAwakeOmegaDeg <= jOmegaGateDeg &&
+                              jMaxSleepSpeed <= jSleepSpeedGate;
+        char jb[1800];
+        std::snprintf(jb, sizeof(jb), "WAVES interval=%.1fs ignited=%d steps=%lld btEnd=%.3f rebuilds=%lld (fuelLogs=%d stagesAtEnd=%d revSum=%llu stageSum=%d) wakeBursts=%lld "
                       "multiRebuildSteps=%lld multiWakeSteps=%lld maxRebuildsInStep=%d maxWakesInStep=%d "
-                      "awakeFrac=%.5f quiescent=%.5f floorQuietSec=%.2f minQuietSec=%.2f unattributedWakes=%lld awakeAwayFromRebuild=%lld "
-                      "asleepNoContacts=%lld asleepStaleStage=%lld maxAwakeStepMm=%.4f maxAwakeStepDangDeg=%.4f fuelPathMm=%.2f",
-                      (int)jIgn, jSteps, j.BurnTime(), jRebuilds, fuelLogs, atFull, (unsigned long long)revSum, fuelLogs * firelight::world::kBurnStageCount, jBursts,
+                      "awakeFrac=%.5f quiescent=%.5f minQuietSec=%.2f unattributedWakes=%lld awakeAwayFromRebuild=%lld "
+                      "asleepNoContacts=%lld asleepStaleStage=%lld asleepMaxStageLag=%d maxAwakeStepMm=%.4f maxAwakeStepDangDeg=%.4f "
+                      "maxAwakeSpeedMps=%.4f maxAwakeOmegaDegS=%.2f maxSleepSpeedMps=%.7f fuelPathMm=%.2f",
+                      kBurnWaveIntervalSec, (int)jIgn, jSteps, j.BurnTime(), jRebuilds, fuelLogs, atFull, (unsigned long long)revSum,
+                      fuelLogs * firelight::world::kBurnStageCount, jBursts,
                       jMultiRebuildSteps, jMultiWakeSteps, jMaxRebuildsInStep, jMaxWakesInStep,
-                      awakeFrac, quiescent, firelight::world::kBurnMaxPendingStages / 60.0, minQuietSec, jUnattributedWakes, jAwakeAwayFromRebuild,
-                      jAsleepNoContacts, jAsleepStaleStage, jMaxAwakeStepMm, jMaxAwakeStepDeg, jPathMm);
-        check(jitterOk, "mass_sized_collapse_keeps_strict_step_impulse_parity_wake_regression_documented_no_multirebuild_gate", jb);
-        g_json << "\"burnJitter\":{\"steps\":" << jSteps << ",\"rebuilds\":" << jRebuilds << ",\"wakeBursts\":" << jBursts
+                      awakeFrac, quiescent, minQuietSec, jUnattributedWakes, jAwakeAwayFromRebuild,
+                      jAsleepNoContacts, jAsleepStaleStage, jAsleepMaxStageLag, jMaxAwakeStepMm, jMaxAwakeStepDeg,
+                      jMaxAwakeSpeed, jMaxAwakeOmegaDeg, jMaxSleepSpeed, jPathMm);
+        check(jitterOk, "shared_collapse_waves_keep_logs_quiescent_between_waves_no_microtremble", jb);
+        g_json << "\"burnJitter\":{\"waveIntervalSec\":" << f6(kBurnWaveIntervalSec)
+               << ",\"steps\":" << jSteps << ",\"rebuilds\":" << jRebuilds << ",\"wakeBursts\":" << jBursts
                << ",\"multiRebuildSteps\":" << jMultiRebuildSteps << ",\"multiWakeSteps\":" << jMultiWakeSteps << ",\"maxRebuildsInStep\":" << jMaxRebuildsInStep << ",\"maxWakesInStep\":" << jMaxWakesInStep
                << ",\"awakeFrac\":" << f6(awakeFrac) << ",\"quiescent\":" << f6(quiescent) << ",\"minQuietSec\":" << f6(minQuietSec)
                << ",\"unattributedWakes\":" << jUnattributedWakes << ",\"awakeAwayFromRebuild\":" << jAwakeAwayFromRebuild
                << ",\"asleepNoContacts\":" << jAsleepNoContacts << ",\"asleepStaleStage\":" << jAsleepStaleStage
-               << ",\"maxAwakeStepMm\":" << f6(jMaxAwakeStepMm) << ",\"maxAwakeStepDangDeg\":" << f6(jMaxAwakeStepDeg) << ",\"fuelPathMm\":" << jPathMm << "},\n";
+               << ",\"asleepMaxStageLag\":" << jAsleepMaxStageLag
+               << ",\"maxAwakeStepMm\":" << f6(jMaxAwakeStepMm) << ",\"maxAwakeStepDangDeg\":" << f6(jMaxAwakeStepDeg)
+               << ",\"maxAwakeSpeedMps\":" << f6(jMaxAwakeSpeed) << ",\"maxAwakeOmegaDegS\":" << f6(jMaxAwakeOmegaDeg)
+               << ",\"maxSleepSpeedMps\":" << f6(jMaxSleepSpeed) << ",\"revSum\":" << revSum << ",\"fuelPathMm\":" << jPathMm << "},\n";
+
+        // [FIRE gate, measured independently of the log metrics] Aggregate the
+        // per-wave render telemetry over every scheduled wave that really
+        // rebuilt at least one log.  For each telemetry channel compare the
+        // peak in the first 0.5 s after the wave and the value 1 s after it
+        // with that wave's own 0.5 s pre-wave mean.  A sustained flash would
+        // keep the 1 s / late (1.0..1.5 s) ratios far above 1; a transient
+        // spike must be bounded and already gone by 1 s.  Root/flame counts
+        // must never drop out during a wave (no flash-to-dark either).
+        int fireWavesUsed = 0;
+        double fPeakRoot = 0, fPeakFlame = 0, fPeakFire = 0;
+        double fAt1Root = 0, fAt1Flame = 0, fAt1Fire = 0;
+        double fLateRootLo = 1e9, fLateRootHi = 0, fLateFlameLo = 1e9, fLateFlameHi = 0, fLateFireLo = 1e9, fLateFireHi = 0;
+        double fMinRootFrac = 1e9, fMinFlameFrac = 1e9;
+        double fWorstWaveT = 0;
+        for (int w = 0; w < fwN; ++w) {
+            const FireWave& f = fw[w];
+            if (!f.rebuilt || f.preN < 10 || f.lateN < 10 || f.at1Root < 0.0) continue;
+            const double preRoot = f.preRoot / f.preN, preFlame = f.preFlame / f.preN, preFire = f.preFire / f.preN;
+            if (preRoot < 1.0e-6 || preFlame < 1.0e-6 || preFire < 1.0e-6) continue;
+            ++fireWavesUsed;
+            const double pr = f.peakRoot / preRoot, pf = f.peakFlame / preFlame, pb = f.peakFire / preFire;
+            if (pr > fPeakRoot || (fPeakRoot == 0)) { fWorstWaveT = f.t; }
+            fPeakRoot = std::max(fPeakRoot, pr);
+            fPeakFlame = std::max(fPeakFlame, pf);
+            fPeakFire = std::max(fPeakFire, pb);
+            fAt1Root = std::max(fAt1Root, f.at1Root / preRoot);
+            fAt1Flame = std::max(fAt1Flame, f.at1Flame / preFlame);
+            fAt1Fire = std::max(fAt1Fire, f.at1Fire / preFire);
+            const double lr = (f.lateRoot / f.lateN) / preRoot, lf = (f.lateFlame / f.lateN) / preFlame, lb = (f.lateFire / f.lateN) / preFire;
+            fLateRootLo = std::min(fLateRootLo, lr); fLateRootHi = std::max(fLateRootHi, lr);
+            fLateFlameLo = std::min(fLateFlameLo, lf); fLateFlameHi = std::max(fLateFlameHi, lf);
+            fLateFireLo = std::min(fLateFireLo, lb); fLateFireHi = std::max(fLateFireHi, lb);
+            fMinRootFrac = std::min(fMinRootFrac, (double)f.minRoots / (f.preRoots / f.preN));
+            fMinFlameFrac = std::min(fMinFlameFrac, (double)f.minFlames / (f.preFlames / f.preN));
+            std::printf("  fireWave t=%.0f roots(preMean/min/max)=%.2f/%d/%d flames(preMean/min/max)=%.2f/%d/%d "
+                        "rootEm(pre/peak/at1/late)=%.4f/%.4f/%.4f/%.4f flameEm(pre/peak/at1/late)=%.4f/%.4f/%.4f/%.4f "
+                        "bodyFire(pre/peak/at1/late)=%.4f/%.4f/%.4f/%.4f\n",
+                        f.t, f.preRoots / f.preN, f.minRoots, f.maxRoots, f.preFlames / f.preN, f.minFlames, f.maxFlames,
+                        preRoot, f.peakRoot, f.at1Root, f.lateRoot / f.lateN,
+                        preFlame, f.peakFlame, f.at1Flame, f.lateFlame / f.lateN,
+                        preFire, f.peakFire, f.at1Fire, f.lateFire / f.lateN);
+        }
+        // Gates (measured after the fire-root emission budget was added):
+        //   root emission peak <= 1.20x pre, +1 s <= 1.12x, 0.5..1.5 s mean
+        //   <= 1.12x pre (and >= 0.30x: it may dim briefly but not go dark);
+        //   flame-particle emission peak <= 1.60x (a sub-second flicker),
+        //   +1 s <= 1.25x and 0.5..1.5 s mean <= 1.20x (measured 1.488 /
+        //   1.162 / 1.140 worst cases); body fire strength flat within 0.5 %;
+        //   root/flame COUNT may change when Jolt regenerates contacts, but
+        //   must not fall below 45 % of the pre-wave count.  A long brightness
+        //   flash would keep the +1 s or the 0.5..1.5 s mean ratios high.
+        const bool fireOk = fireWavesUsed >= 15 &&
+                            fPeakRoot <= 1.20 && fAt1Root <= 1.12 && fLateRootLo >= 0.30 && fLateRootHi <= 1.12 &&
+                            fPeakFlame <= 1.60 && fAt1Flame <= 1.25 && fLateFlameLo >= 0.80 && fLateFlameHi <= 1.20 &&
+                            fPeakFire <= 1.005 && fAt1Fire <= 1.005 && fLateFireLo >= 0.94 && fLateFireHi <= 1.005 &&
+                            fMinRootFrac >= 0.45 && fMinFlameFrac >= 0.45;
+        char fb[1400];
+        std::snprintf(fb, sizeof(fb), "FIRE waves=%d telemetry frames sampled every fixed step [-0.5s,+1.5s] worstWaveT=%.1f "
+                      "peakRatio(rootEmission/flameEmission/bodyFire)=(%.3f/%.3f/%.3f) at1sRatio=(%.3f/%.3f/%.3f) "
+                      "lateMeanRatioRoot=[%.3f,%.3f] lateMeanRatioFlame=[%.3f,%.3f] lateMeanRatioFire=[%.3f,%.3f] "
+                      "minCountFraction(root/flame)=(%.3f/%.3f)",
+                      fireWavesUsed, fWorstWaveT, fPeakRoot, fPeakFlame, fPeakFire, fAt1Root, fAt1Flame, fAt1Fire,
+                      fLateRootLo, fLateRootHi, fLateFlameLo, fLateFlameHi, fLateFireLo, fLateFireHi, fMinRootFrac, fMinFlameFrac);
+        std::printf("  fire-wave telemetry: %s\n", fb);
+        check(fireOk, "fire_telemetry_does_not_flash_sustained_during_shared_collapse_waves", fb);
+        g_json << "\"fireWaveTelemetry\":{\"waves\":" << fireWavesUsed << ",\"worstWaveTimeSec\":" << f6(fWorstWaveT)
+               << ",\"peakRatioRoot\":" << f6(fPeakRoot) << ",\"peakRatioFlame\":" << f6(fPeakFlame) << ",\"peakRatioBodyFire\":" << f6(fPeakFire)
+               << ",\"at1sRatioRoot\":" << f6(fAt1Root) << ",\"at1sRatioFlame\":" << f6(fAt1Flame) << ",\"at1sRatioBodyFire\":" << f6(fAt1Fire)
+               << ",\"lateRatioRoot\":" << f6(fLateRootHi) << ",\"lateRatioFlame\":" << f6(fLateFlameHi) << ",\"lateRatioBodyFire\":" << f6(fLateFireHi)
+               << ",\"minCountFractionRoot\":" << f6(fMinRootFrac) << ",\"minCountFractionFlame\":" << f6(fMinFlameFrac) << "},\n";
+    }
+
+
+    {
+        // (c) [SOFT ASH] Independent regression for the ash contact model.
+        // One fresh rack log is picked and released with ZERO throw velocity
+        // at x=0.35,z=-0.08 on the hearth slab (exposed ash-covered floor,
+        // collider 1005) from the 0.30 m hold plane.  Every fixed step records
+        // the speed before the first real floor contact (downward), the
+        // upward / angular velocity after it, the rise of the centre above its
+        // first-contact height, and the number of steps until Jolt reports the
+        // body asleep.  The soft-ash law must absorb the drop without a
+        // rebound, never leave the log hovering (it must be asleep with a real
+        // 1001/1005 contact, not suspended above it), and settle well inside
+        // 1.5 s of the first contact.  This is contact tuning only: no pose is
+        // written and no body is frozen; the same table is also exercised for
+        // the burning pile by the wave test above (awakeAwayFromRebuild == 0,
+        // asleepNoContacts == 0, awakeFrac <= 2.5 %).
+        GameSession a;
+        a.SetSeed(7.0f);
+        const bool aSettled = a.SettleAll(2400);
+        const bool aPicked = a.TryPickDefault();
+        const std::uint32_t aid = a.HoldId();
+        a.SetAimFromPlane(0.35f, -0.08f);
+        const bool aReleased = aPicked && a.Release(false);
+        const LogPose ap0 = a.World().logPose(aid);
+        const double startY = ap0.position.y;
+        long long aSteps = 0, hitStep = -1, sleepStep = -1;
+        double maxDownSpeed = 0.0, maxUpAfter = 0.0, hitY = 0.0, maxAfterY = -1.0e9, maxAfterOmegaDeg = 0.0;
+        std::uint32_t hitWith = 0;
+        bool sawAsh = false, restAsh = false;
+        for (; aReleased && aSteps < 60 * 8; ++aSteps) {
+            a.StepFixed();
+            const LogPose p = a.World().logPose(aid);
+            bool ashTouch = false;
+            std::uint32_t ashId = 0;
+            for (const auto& c : a.LogContactSources(aid))
+                if (c.other == 1001u || c.other == 1005u) { ashTouch = true; ashId = c.other; break; }
+            const double vy = p.linearVelocity.y;
+            const double omegaDeg = std::sqrt((double)p.angularVelocity.x * p.angularVelocity.x +
+                                              (double)p.angularVelocity.y * p.angularVelocity.y +
+                                              (double)p.angularVelocity.z * p.angularVelocity.z) * 57.29577951308232;
+            if (!sawAsh) {
+                if (ashTouch) {
+                    sawAsh = true; hitStep = aSteps + 1; hitY = p.position.y; hitWith = ashId;
+                } else {
+                    maxDownSpeed = std::max(maxDownSpeed, -vy);
+                }
+            }
+            if (sawAsh) {
+                maxUpAfter = std::max(maxUpAfter, vy);
+                maxAfterY = std::max(maxAfterY, (double)p.position.y);
+                maxAfterOmegaDeg = std::max(maxAfterOmegaDeg, omegaDeg);
+                if (p.sleeping) { sleepStep = aSteps + 1; break; }
+            }
+        }
+        const LogPose rest = a.World().logPose(aid);
+        if (sawAsh) {
+            for (const auto& c : a.LogContactSources(aid))
+                if (c.other == 1001u || c.other == 1005u) restAsh = true;
+        }
+        const double settleSec = (sawAsh && sleepStep >= 0) ? (double)(sleepStep - hitStep) / 60.0 : -1.0;
+        const double dropHeightM = startY - rest.position.y;
+        const double riseMm = (sawAsh && maxAfterY > -1.0e8) ? (maxAfterY - hitY) * 1000.0 : -1.0;
+        const double restSpeed = std::sqrt((double)rest.linearVelocity.x * rest.linearVelocity.x +
+                                           (double)rest.linearVelocity.y * rest.linearVelocity.y +
+                                           (double)rest.linearVelocity.z * rest.linearVelocity.z);
+        const bool softOk = aSettled && aPicked && aReleased && sawAsh && restAsh && rest.sleeping && sleepStep >= 0 &&
+                            maxDownSpeed >= 0.8 && maxUpAfter <= 0.035 && settleSec >= 0.0 && settleSec <= 1.5 &&
+                            riseMm <= 2.0 && maxAfterOmegaDeg <= 720.0 && restSpeed <= 1.0e-4;
+        char sb[1100];
+        std::snprintf(sb, sizeof(sb), "pickedId=%u hitAshId=%u dropHeightM=%.4f preImpactDownSpeedMps=%.4f "
+                      "maxPostAshUpSpeedMps=%.5f reboundRiseMm=%.3f postContactMaxOmegaDegS=%.2f settleSec=%.3f "
+                      "stepsAfterHit=%lld restAsleep=%d restAshContact=%d restY=%.4f startY=%.4f restSpeedMps=%.7f",
+                      aid, hitWith, dropHeightM, maxDownSpeed, maxUpAfter, riseMm, maxAfterOmegaDeg, settleSec,
+                      sleepStep - hitStep, (int)rest.sleeping, (int)restAsh, rest.position.y, startY, restSpeed);
+        check(softOk, "soft_ash_landing_absorbs_rebound_and_settles_in_real_contact", sb);
+        g_json << "\"softAsh\":{\"pickedId\":" << aid << ",\"hitAshId\":" << hitWith
+               << ",\"dropHeightM\":" << f6(dropHeightM) << ",\"preImpactDownSpeedMps\":" << f6(maxDownSpeed)
+               << ",\"maxPostAshUpSpeedMps\":" << f6(maxUpAfter) << ",\"reboundRiseMm\":" << f6(riseMm)
+               << ",\"postContactMaxOmegaDegS\":" << f6(maxAfterOmegaDeg) << ",\"settleSec\":" << f6(settleSec)
+               << ",\"stepsAfterHit\":" << (sleepStep - hitStep) << ",\"restAsleep\":" << (rest.sleeping ? "true" : "false")
+               << ",\"restAshContact\":" << (restAsh ? "true" : "false") << ",\"restY\":" << f6(rest.position.y)
+               << ",\"restSpeedMps\":" << f6(restSpeed) << "},\n";
     }
 
 

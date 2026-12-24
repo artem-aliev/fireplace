@@ -202,10 +202,12 @@ def main() -> int:
             grab("gathering")
             # Three point-select throws. The aim cells are the ones exercised by
             # the regression E2E; physics determinism keeps them reachable.
+            # [stage14 wood niche] top-row wide-camera pixel pins re-derived for
+            # the recessed shelves (same values as tests/live_e2e.py).
             throws = [
-                ("log11", 1228.0, 456.0, 0.10, 0.05, "click", 0),
-                ("log10", 1138.0, 456.0, -0.08, 0.05, "space", 2),
-                ("log12", 1318.0, 456.0, -0.08, 0.05, "enter", 3),
+                ("log11", *e2e.NICHE_TOP11_PX, 0.10, 0.05, "click", 0),
+                ("log10", *e2e.NICHE_TOP10_PX, -0.08, 0.05, "space", 2),
+                ("log12", *e2e.NICHE_TOP12_PX, -0.08, 0.05, "enter", 3),
             ]
             for i, (name, lx, ly, ax, az, how, ups) in enumerate(throws, 1):
                 print(f"throw {i} ({name}): pick logical=({lx},{ly}) aim=({ax},{az})", flush=True)

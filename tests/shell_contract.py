@@ -363,13 +363,15 @@ def scenario_headless(exe: Path, out: Path, checks: Checks, cache_root: Path) ->
     r = subprocess.run([str(exe), "--diagnose", "--log", str(log)], env=env, timeout=30, capture_output=True)
     txt = read_log(log)
     checks.check("headless_diagnose_exit_0", r.returncode == 0, r.returncode)
-    # [stage12-final/v0.3] intentional runtime-shader edits: firelight_render.hlsl
-    # carries both the adaptive composite entry points and the cinder shading;
-    # env_render.hlsl carries the calmer facade. New deterministic pack hash and
-    # payload 94644724 B (was 94635140 B in v0.2). Inventory still verifies 52/54.
+    # [stage14-final/v0.4] intentional runtime-shader edits: firelight_render.hlsl
+    # carries the niche shelf/wood shader and the recessed-rack light attenuation;
+    # env_render.hlsl carries the arched stone niche, brick lining and corbels.
+    # New deterministic pack hash and payload 94661426 B (was 94661424 B before
+    # the final comment-only cleanup of env_render.hlsl).
+    # Inventory still verifies 52/54 (the same two intentionally edited shaders).
     checks.check("headless_diagnose_pass_and_pack_hash",
-                 "diagnose: PASS" in txt and "8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071" in txt
-                 and "files 94644724 bytes" in txt,
+                 "diagnose: PASS" in txt and "fd732b75b00db0a0f5b8532ecb1120bf29998015a6d932736b09fc7992ea2600" in txt
+                 and "files 94661426 bytes" in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("diagnose:")][-1:])
     checks.check("headless_diagnose_no_splash_window", "splash: shown" not in txt and "splash: creating window" not in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("splash:")][:2])
@@ -399,13 +401,14 @@ def scenario_capture(exe: Path, out: Path, checks: Checks, cache_root: Path) -> 
     checks.check("capture_exit_0", r.returncode == 0, r.returncode)
     checks.check("capture_no_splash_started", "splash: shown" not in txt and "splash: creating window" not in txt,
                  [ln for ln in txt.splitlines() if ln.startswith("splash:")][:2])
-    # v0.3 release-build reference hash (1600x900, seed 7, hardware D3D11):
-    # thicker coals change the deterministic pile evolution, the cinder crust /
-    # calmer facade shaders change pixels relative to the v0.2 pin 0e984828…c66a,
-    # and the v0.3 HUD caption supersedes the pre-release 44CD5EFE… pin
-    # eff70776…a411e. Refresh this pin deliberately when renderer/HUD changes.
-    checks.check("capture_burning060_hash_matches_v03_reference",
-                 sha == "7b05fe62920239fdef715969aa47e6f5b1fe2ad50e66cf29f1d1ac09b00b0121", sha)
+    # v0.4 release-build reference hash (1600x900, seed 7, hardware D3D11):
+    # the arched wood niche, its shelf/log shaders and the stability changes
+    # (shared waves, soft ash, fire-root budget) change the deterministic pile
+    # evolution and pixels relative to the v0.3 pin 7b05fe62…b0121. The v0.4 HUD
+    # caption supersedes the v0.3 caption. Refresh this pin deliberately when
+    # renderer/HUD/physics changes.
+    checks.check("capture_burning060_hash_matches_v04_reference",
+                 sha == "a0973db0d4fb127f4b09beea8b2795fa97e2b3a1e8b84fc554d0b4d48b15aa65", sha)
     return {"exit": r.returncode, "sha256": sha, "elapsed_s": round(time.perf_counter() - t0, 2),
             "log": str(log), "png": str(png)}
 

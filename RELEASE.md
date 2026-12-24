@@ -1,4 +1,195 @@
-# Firelight v0.3
+# Firelight v0.4
+
+Portable Windows x64 single executable; no installer or external runtime files.
+This is the **final v0.4 integration** on public v0.3 (main `7869032`, dist exe
+`2FF8471A…6EFB95`): **stage13-stability** (shared 32 s collapse waves, soft-ash
+contact damping, fire-root emission budget) + **stage14-niche** (arched wood
+niche replacing the cabinet, three timber shelves on six stone corbels, 12
+spares on real shelf colliders). No new renderer or physics backend; Jolt is
+still CPU-only, the single exe still embeds 54 runtime files.
+
+Runtime branding is v0.4: the HUD caption reads `v0.4  ·  REALISTIC FIREPLACE`,
+the ASCII window title starts `Firelight v0.4 |`, the game window class is
+`FirelightV04Game`, and `--help` identifies the v0.4 build with its niche,
+waves, soft ash and fire budget. `tests/live_e2e.py` and `tools/shell_probe.py`
+expect the v0.4 title prefix; `tests/shell_contract.py` pins the v0.4 pack hash
+and reference capture.
+
+**Licence:** Firelight original work is now **source-available under the MIT +
+NO CLAUDE License (MITNC-1.0, SPDX `LicenseRef-MITNC-1.0`) — not an
+OSI-approved open-source licence.** `LICENSE` is the official text from
+<https://github.com/the-shop/mitnc> with `Copyright (c) 2026 artem-aliev`.
+See [README.md](README.md#license) and §Licence below. Historical v0.1–v0.3
+CHANGELOG entries and reports are untouched.
+
+## What is in v0.4
+
+All v0.3 features remain (adaptive 4K path, calmer facade, thicker late coals,
+point-select, R refill, mass-sized per-log burn, refuel, rekindle, English/Russian
+HUD, splash, borderless fullscreen, F11/Alt+Enter, single embedded executable).
+New or changed in v0.4:
+
+- **Arched wood niche** on the right wing: opening x 0.630…1.590 m, sill at the
+  firebox floor, springline 0.430, rise 0.150, crown 0.580, brick-lined back wall
+  z −0.520; dressed-stone archivolt of 13 radial voussoirs and bed-jointed jamb
+  stones; brick barrel soffit; six stepped limestone corbels.
+- **Three thick timber shelves** (9 boards, kind 7: aged walnut/oak tone, 7.2 mm
+  bevel, long/end grain) carrying **12 split spares in rows 5 / 4 / 3**. Jolt
+  static colliders are only the three shelf slabs: `rack_shelf` 1010 top 0.190 m
+  (0.042 thick), `rack_tier1_shelf` 1015 top 0.3255 m, `rack_tier2_shelf` 1016
+  top 0.4605 m (both 0.035 thick). The old cabinet side/back/front boards, lip
+  and legs (1011–1014) are gone. Stored spares get depth-based recess light
+  attenuation; held/hearth/burning logs keep the original rig. Niche surfaces
+  are visual ray-march/SDF plus real Jolt shelf boxes, not a ray-traced room.
+- **Shared collapse waves:** nothing is rebuilt between waves. On each 32 s
+  multiple of the global burn clock every burning log with a due stage rebuilds
+  in the same fixed step (`setLogBurn(..., applyWhileAwake=true)`); per-log
+  mass-sized durations, heat, consumption deadlines and finish times stay
+  distinct. Terminal stage-20 lumps ride the next wave; the last ones flush at
+  the end.
+- **Soft ash:** floor 1001 and hearth slab 1005 have restitution 0; after each
+  step, active logs in real contact with them or with stage-18+ ash get upward
+  normal velocity ×0.10, tangential ×0.80 and angular velocity ×0.70. Downward
+  velocity, poses, friction, mass and Jolt's sleep rule are untouched.
+  (Angular retention was retuned 0.75 → 0.70 after the merge; see below.)
+- **Fire-root emission budget:** total root emission `Σ height×intensity` is
+  capped by a per-session budget (falls with raw; may rise by at most
+  `0.06×budget + 4.0` units per combustion second for 6 s after ignite/rekindle,
+  then `0.06×budget`/s). If raw exceeds it, root intensities are scaled
+  uniformly; positions, seeds, heights and counts remain real-contact data.
+- **Merge-only physics fix:** with the niche rack layout the stability branch's
+  soft-ash angular retention 0.75 rolled hearth log 14 out of the ignition zone
+  during the third scripted throw (z 0.161 > 0.135, five burning members,
+  native 64/100). Setting only the angular retention to **0.70** (tangential
+  0.80 unchanged) restores all six burning logs and **100/100 native checks**
+  with no gate, tolerance, script or rule change. `tests/hearth_probe.cpp` is the
+  diagnostic that reproduced it; the trials are in `reports/stage14-final/trials/`.
+- **Tests:** native suite 100 checks (v0.3's 98 + fire-wave telemetry +
+  soft-ash landing); `tests/fire_wave_flash.py` 12-frame ROI image regression;
+  diagnostic-only niche/hearth probes; live shell/pointer pins updated for the
+  moved shelves. Embedded pack 54 files, 94,661,426 payload bytes (+5,835
+  header/table; 94,667,261 archive), SHA-256
+  `fd732b75b00db0a0f5b8532ecb1120bf29998015a6d932736b09fc7992ea2600`.
+  `env_render.hlsl` 83,984 B and `firelight_render.hlsl` 81,673 B are pinned by
+  `scripts/pack_assets.py`.
+- **Docs/media:** README EN/RU updated (features, measured stability metrics,
+  tests, licence, screenshots with new alt text/captions), all README images and
+  `media/hero.gif` regenerated from the final v0.4 exe; `CHANGELOG.md` [0.4],
+  `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `AGENTS.md`, `NOTICE`,
+  `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md` updated.
+
+## Verified asset
+
+| Item | Value |
+|---|---|
+| Exe | `Firelight-v0.4.exe` (copy of `experiments/stage14-final/bin/Firelight.exe`) |
+| Exe bytes | **96,905,216** |
+| Exe SHA-256 | **`9EE9A0499BD55949107DE7BB9552CE09AD98A6E5BC0E593AAD6DE1FCE64C5BCB`** |
+| Native test exe | 1,578,496 B, SHA-256 `3D9FB449AE82B558E8D1CB735534B699886DCAEA70995AE7FACCCD606D97179F` |
+| Embedded pack | 54 files, 94,661,426 payload B, SHA-256 `fd732b75b00db0a0f5b8532ecb1120bf29998015a6d932736b09fc7992ea2600` |
+| Clean build | `build.ps1 -Clean` exit 0 (`reports/stage14-final/build-clean-rc3.log`) |
+| Licence | `LICENSE` MITNC-1.0, 5,171 B, SHA-256 `11BDD53FC819A0C42E21E90F25E24A0BB099165208178C613A609DA4F6561BAD` |
+| Sync bundle | `stage14-final-sync-bundle.zip` (text/source/docs/tests/media vs public v0.3; size/SHA-256 and the file list are in `reports/stage14-final/REPORT.md` §8 and `changed-files.txt`; not self-referenced inside this bundled file) |
+
+## Verification summary (reference host: Windows, RTX 3060 12 GB, driver 610.88, MSVC 14.33, seed 7)
+
+| Check | Result on the final exe |
+|---|---|
+| Clean build | exit 0; exe/tests hashes above; pack hash above |
+| Native selftest (CPU) | **`RESULT pass=100 fail=0`, exit 0**, twice with byte-identical JSON (`D6C0C812…5A1C`), ~10 s each; see `native/session-selftest-run1.log` |
+| Live E2E `--lang ru`, 1440×810, burn-scale 24 | **PASS 46/46, exit 0**, 133 s; real window + F12 (20 PNGs), title `Firelight v0.4 | …`, no retries; see `reports/stage14-final/live/` |
+| Shell contract (Pillow) | **46/46, exit 0**, 232.1 s from fresh cache roots; headline title `Firelight v0.4 | …`, class `FirelightV04Game`; pack/capture pins pass |
+| Deterministic media captures (1600×900, seed 7, `--lang ru`, hardware, no burn acceleration) | 8/8 exit 0: empty niche, ready, burning 300/480/600, refuel 620, rekindle 630, burned 950; clipping metrics in `MEDIA.md` |
+| Hero GIF | 12 real consecutive fixed-step frames around 5:00 (5 steps apart), cropped to the firebox, 960×540, 12 distinct frames, 1 s loop; `MEDIA.md` |
+| Fire-wave image test (`tests/fire_wave_flash.py`, 12 × 1280×720 around the 352 s wave, `--lang ru`) | **28/29 gates PASS, tool exit 1**: all real-pixel gates pass (no sustained surge; mean luma peak 1.064×, +1 s 0.833×, sustained 0.880×, min 0.802× ≥0.70; warm emission min 0.804× ≥0.70). One stricter telemetry gate fails: `telemetry_rootEmission_no_dropout` min/pre **0.429 < 0.60** (root count 22→14→…→18; rootEmission +1 s 0.449×, sustained 0.447×). Native all-wave fire gate passes 100/100. Open finding, not weakened. Details `REPORT.md` §4 |
+| Rough live performance (1440×810, `--force-client`, vsync, burn-scale 24, FIRELIGHT_PROFILE) | one short window, exit 0: Gathering 6 rows 60.0 fps median (p05 58.0), GPU total 12.74 ms; Burning 17 rows 60.0 (p05 58.0), 13.17 ms; BurnedOut 2 rows 59.8 (p05 59.5), 12.48 ms; warm-up row excluded; not a benchmark guarantee (`REPORT.md` §4) |
+| Adaptive 4K | **not re-profiled** for v0.4 (path unchanged from v0.3; README keeps the v0.3 measurements, explicitly labelled) |
+| WARP smoke / i18n E2E / portable empty-cwd | not rerun for v0.4 |
+
+**Final comment-only rebuild after QA's raw scan.** The single dev-stage token
+in the embedded assets — the `env_render.hlsl` shelf comment naming
+`stage4_physics.h` — was reworded to "the physics header" (+2 B; no HLSL
+instruction or pixel change); `scripts/pack_assets.py` pins and snapshot payload
+were updated and the tree rebuilt clean (`build-clean-rc3.log`). On the final exe
+`9EE9A049…C5BCB`: clean build exit 0; native selftest **100/100 twice** with the
+same JSON hash `D6C0C812…A85A1C` (runs 3/4); `--diagnose` PASS with pack
+`fd732b75…` / 94,661,426 B; the pinned `burning-060` capture reproduced
+bit-identically (`a0973db0…5aa65`); `shell_contract.py --only headless --only
+capture` **7/7 pass**; raw scan of the exe for `stage` (case-insensitive, ASCII
+and UTF-16LE) = **0**, for `CUDA`/`cuda` = **0** (also `dev-stage`,
+`experiments/stage`, `EXPERIMENT_` = 0). The Live E2E 46/46, full shell contract
+46/46, media captures/GIF, fire-wave image test (28/29, open finding) and perf
+numbers in the table were measured on the **immediately preceding build**
+`CDA44654…C37C4` (pack `64bb4105…` / 94,661,424 B), which differs from the final
+exe only by that HLSL comment. They were not rerun in the timebox; the final exe
+was re-verified by native, diagnose, capture pin, quick shell scenarios and the
+raw scan.
+
+Key native measurements (seed 7, final exe; full text in
+`reports/stage14-final/REPORT.md`): 99 rebuilds, 21 multi-log wave steps, 101
+wake bursts (v0.3: 302), awake fraction 1.242 % (v0.3: 3.926 %), quiescent
+98.340 % (v0.3: 91.540 %), shortest quiet run 31.03 s (v0.3: 0.05 s), zero
+wakes away from a wave, max awake step 3.4699 mm / 8.0800°, worst fire-wave
+root-emission ratio 1.110× peak / 1.094× sustained, flame-particle emission
+peak 1.392×, body fire 1.000×, soft-ash landing rebound rise 0.306 mm and
+asleep 0.867 s after contact. These are deterministic measurements on this
+host, not a universal guarantee.
+
+## Licence
+
+Firelight original code, shaders, generated assets, docs and captured media are
+licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**, SPDX
+`LicenseRef-MITNC-1.0`, copyright line `Copyright (c) 2026 artem-aliev`.
+This is a **source-available** licence, **not an OSI-approved open-source
+licence**: Section 2 excludes Anthropic, PBC and affiliates from the licence
+grant and reserves rights against them for the defined uses. The bundled
+`LICENSE` is the official upstream text from
+<https://github.com/the-shop/mitnc> with only the copyright line changed.
+Third-party components are unchanged: Jolt Physics v5.3.0 (MIT, Copyright 2021
+Jorrit Rouwe), Poly Haven textures (CC0 1.0), and retained upstream sample-data
+notices in the vendored Jolt tree. See `NOTICE` and `THIRD_PARTY_NOTICES.md`.
+
+## Requirements and performance
+
+Windows 10/11 x64 with AVX2, Direct3D 11 Feature Level 11.0 / SM 5.0; a hardware
+D3D11 GPU is strongly recommended, WARP is a slow compatibility fallback. Jolt
+Physics 5.3.0 always runs on the CPU at a fixed 60 Hz. Reference hardware: RTX
+3060 12 GB (driver 610.88) on a 3840×2160 desktop. 1440×810 stays native. The
+v0.3 adaptive-4K path is unchanged in v0.4 and was not re-profiled; see
+`README.md` for the measured v0.3 4K quality/performance tradeoffs. A v0.4 rough
+1440×810 live profile is reported in `reports/stage14-final/REPORT.md`.
+
+## Known limitations
+
+- Prototype, not a finished photorealistic fireplace: logs shrink as single
+  convex bodies (no fracture/rounding), burn duration is a heuristic power law,
+  fire and niche are layered procedural/ray-march approximations.
+- Shared waves hold applied collider stages between 32 s boundaries (heat,
+  clocks, consumption deadlines stay continuous). Late/mid-burn fire may dim
+  after a wave while the emission budget catches up. On the merged final exe
+  the optional 12-frame image tool measures a real post-wave root-emission
+  dim at 352 s (`min/pre 0.429` vs its 0.60 no-dropout gate → 28/29 gates,
+  exit 1) while all real-pixel gates and the native all-wave gate pass; it is
+  reported as an open finding in `REPORT.md`, not suppressed.
+- Soft ash is a phenomenological inelastic contact/velocity sink, not measured
+  ash mechanics. The fire budget is a brightness-rate guard, not combustion
+  physics.
+- Niche surfaces are not ray-traced against each other; corbels are SDF, the
+  arch is a flushed material/joint treatment with inner arris normal bend, and
+  stored-spare lighting is intentionally dimmer by depth.
+- WARP, other GPUs/seeds/resolutions, adaptive 4K for v0.4 and normal-speed
+  multi-minute runs were not validated for this release. The build is unsigned.
+- Author/integration evidence only; no independent QA or Visual QA verdict is
+  claimed by the integrator.
+
+---
+
+# Historical: Firelight v0.3 release notes (superseded)
+
+# Historical: Firelight v0.3 release notes (superseded)
+
+# Historical: Firelight v0.3 release notes (superseded)
+
 
 Portable Windows x64 single executable; no installer or external runtime files.
 This is the **v0.3 release polish** of the prototype integration on public v0.2

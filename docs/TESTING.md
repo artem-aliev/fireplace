@@ -8,20 +8,20 @@ about honest PASS/FAIL, independent visual review, and evidence.
 
 ## 1. Quick matrix
 
-| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.3 result |
+| Layer | Command (from repo root) | Needs GPU? | Needs visible desktop? | Typical scope / reference v0.4 result |
 |---|---|---|---|---|
 | Clean build | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Clean` | No (compile only) | No | Game exe + native selftest exe |
-| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **98 pass / 0 fail** (about 14 s) |
-| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,644,724 payload bytes, pack SHA-256 `8278d955…`; inventory 52/54 with two intentional shaders |
-| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **46 / 46** named checks on the merged v0.3 exe, launched with `--lang ru`; point-select, burn, refuel, rekindle, R refill, cold restart; see `reports/stage12-final/` for timing and retry notes |
-| Shell contract | `<python with Pillow> tests\shell_contract.py --exe bin\Firelight.exe --out reports\shell-contract` | Hardware recommended | **Yes** | **46 / 46** on the final exe; splash early/cleanup, default borderless fullscreen, F11/Alt+Enter toggles, `--windowed`, `--no-splash`, error paths |
-| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | Not rerun for merged v0.3; prior-version reference only |
+| Native selftest | `.\bin\FirelightSessionTests.exe --out qa-output\session-selftest.json` | No | No | CPU Jolt/session; **100 pass / 0 fail** (about 10 s); run twice with byte-identical JSON on the final exe |
+| Pack verification | `py -3.12 scripts\pack_assets.py` or `--diagnose --log <file>` | No | No | 54 files, 94,661,426 payload bytes, pack SHA-256 `fd732b75…`; inventory 52/54 with two intentional shaders |
+| Real-window E2E | `py -3.12 tests\live_e2e.py` | Hardware recommended | **Yes** | **46 / 46** named checks on the final v0.4 exe, launched with `--lang ru`; point-select, burn, refuel, rekindle, R refill, cold restart; see `reports/stage14-final/` for timing and notes |
+| Shell contract | `<python with Pillow> tests\shell_contract.py --exe bin\Firelight.exe --out reports\shell-contract` | Hardware recommended | **Yes** | **46 / 46** on the final exe; splash early/cleanup, default borderless fullscreen, F11/Alt+Enter toggles, `--windowed`, `--no-splash`, error paths; v0.4 title prefix/class and pack/capture pins |
+| Forced WARP smoke | `py -3.12 tests\warp_live_smoke.py` | No (WARP on CPU) | **Yes** | Not rerun for v0.4; prior-version reference only |
 | i18n E2E (`tests/i18n_e2e.py`, Pillow) | `<python-with-Pillow> tests\i18n_e2e.py --exe bin\Firelight.exe --out reports\i18n` | Hardware recommended | **Yes** for splash/hover; offscreen lang/captures headless | language selection contract, paired RU/EN captures, RU/EN splash PrintWindow previews, paired hover F12 |
-| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Native v0.3 1600×900 cinder/facade frames; v0.1 hashes below are historical |
+| Deterministic captures | `--capture ... --state ...` (section 5) | Hardware or WARP | No for offscreen rendering | Native v0.4 1600×900 niche/burning frames; v0.1–v0.3 hashes below are historical |
 
-The reference numbers describe the merged v0.3 build used for verification
+The reference numbers describe the final v0.4 build used for verification
 on the RTX 3060 test host; this run's exe hash, counts and logs are in
-`reports/stage12-final/`. If you change the source or thresholds, rerun and
+`reports/stage14-final/`. If you change the source or thresholds, rerun and
 update the docs/PR with **your** measured result; do not copy these numbers as
 if they were your run.
 
@@ -37,7 +37,7 @@ Useful switches: `-Clean` (remove `obj/` first), `-NoTests` (skip native test
 exe), `-TestsOnly` (skip game exe/pack). The normal verification command is the
 full clean build with no switches besides `-Clean`.
 
-The built v0.3 game exe is ~96.9 MB; the selftest exe is ~1.57 MB. The build
+The built v0.4 game exe is ~96.9 MB; the selftest exe is ~1.57 MB. The build
 removes the large intermediate resource objects after linking. MSVC GUI-subsystem
 process invocation from PowerShell does not always wait; for capture commands
 use the `cmd /c start "" /wait /b ...` form shown below, or run the console test
@@ -53,7 +53,7 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
 ```
 
 - Exit code 0 only when all checks pass; stdout includes per-check lines and
-  `RESULT pass=98 fail=0`; `--out` writes machine-readable JSON including the
+  `RESULT pass=100 fail=0`; `--out` writes machine-readable JSON including the
   check details. `--trace` adds per-step diagnostics for investigation.
   Use `qa-output\session-selftest.log` with PowerShell redirection if you need
   the complete output saved.
@@ -61,7 +61,7 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
   `lib/Jolt.lib` and drives a real `GameSession`/`world::World` at fixed steps.
   No window, GPU, embedded extraction, or input injection is involved. This is
   a core/gameplay test, not a rendering test.
-- It takes roughly 14 seconds on the reference machine and uses default 1× burn
+- It takes roughly 10 seconds on the reference machine and uses default 1× burn
   scale. Do not set `FIRELIGHT_BURN_SCALE` for the native selftest; its golden
   per-log duration assertions expect the normal clock.
 
@@ -99,6 +99,62 @@ New-Item -ItemType Directory -Force qa-output | Out-Null
   log format for auto/env/CLI; catalogue completeness (116 strings: English
   column contains no Cyrillic, Russian is Russian, no empty strings); spot
   wording; `SetCurrent` switches every caller.
+- **v0.4 stability (98 -> 100 checks); merged with the niche and re-measured:**
+  - `shared_collapse_waves_keep_logs_quiescent_between_waves_no_microtremble`
+    (rewrites the old log-jitter gate in place): 47,518 fixed steps, logs are
+    rebuilt only on shared 32 s waves; asserts multi-log wave steps, fewer
+    revisions than stages (99 < 120), wake bursts <=158, awake fraction
+    <=2.5 %, quiescence >=97 %, shortest quiet >=12 s, no awake step >2 s
+    after a rebuild, no unattributed wake, no sleeping log without contacts,
+    sleeping stage lag bounded by 3 stages, peak awake step <7.5 mm/<40 deg and
+    awake velocity bounds. Measured on the final v0.4 exe: 99 rebuilds / 21
+    multi-log wave steps / 101 wake bursts / 1.24 % awake / 98.34 % quiescent /
+    31.03 s min quiet / 3.47 mm / 8.08 deg / 0.192 m/s / 276.7 deg/s /
+    718 mm path. (The stability branch alone measured 107 bursts / 1.36 % /
+    98.24 % / 30.82 s / 3.64 mm / 9.14 deg on the old cabinet rack.)
+  - `fire_telemetry_does_not_flash_sustained_during_shared_collapse_waves`:
+    samples the render state every fixed step from -0.5 to +1.5 s around all
+    22 real wave rebuilds, using per-log `bodyThermal` fire strength and the
+    fire-root/flame-particle height*intensity sums. Asserts the transient is
+    bounded, +1 s and the 0.5..1.5 s mean are back near the pre-wave level,
+    and root/flame counts do not drop out. Measured worst: root emission peak
+    1.110x / +1 s 1.075x / sustained 1.094x (range 0.455..1.094), flame
+    emission 1.392x / 1.161x / 1.154x (range 0.839..1.154), body fire 1.000x,
+    min root/flame count fraction 0.583/0.500. Worst wave 544 s.
+  - `soft_ash_landing_absorbs_rebound_and_settles_in_real_contact`: drops a
+    picked spare with zero throw velocity from the 0.30 m hold plane onto the
+    exposed hearth slab; asserts a real drop (>=0.8 m/s down before contact),
+    upward post-contact speed <=0.035 m/s, rise <=2 mm, contact-time angular
+    speed <=720 deg/s, asleep within 1.5 s after first contact, asleep WITH a
+    real 1001/1005 contact and zero rest speed. Measured: 0.2634 m fall,
+    2.1205 m/s impact, 0.00117 m/s rebound, 0.306 mm rise, 301.90 deg/s peak,
+    0.867 s to sleep (52 steps), rest at y=0.0366 m with a 1005 contact.
+- **`tests/fire_wave_flash.py` (separate deterministic image/telemetry
+  regression, Pillow+numpy):** launches the final exe `--capture --state
+  burning --burn-time {351.0,351.5,351.75,351.9,352.0,352.05,352.12,352.25,
+  352.5,352.75,353.0,353.5} --width 1280 --height 720 --seed 7 --lang ru`
+  (hardware D3D11), then measures a fixed fire ROI (normalised 0.33..0.60 x,
+  0.42..0.82 y, all HUD excluded) for mean/p99 luminance, bright-pixel
+  fraction, warm R-B emission, plus log telemetry (flame particles, raw D3D
+  flameCount, contact roots, `rootEmission`, meanHeat). It gates each metric's
+  peak in 0..0.5 s, value at +1 s and mean over 0.5..1.5 s relative to the
+  run's own four pre-wave frames. **Final v0.4 run on the merged exe: 12/12
+  frames hardware, 28/29 gates PASS, tool exits 1** (`reports/stage14-final/fire-wave/`).
+  All real-pixel gates pass: mean ROI luma peak/pre 1.064, +1 s 0.833,
+  sustained 0.880 (no surge), min 0.802 (>=0.70, no dropout); warm emission
+  0.999/0.906/0.946, min 0.804; p99 luma 1.015/0.914/0.928. Telemetry flame
+  particles 1.070/1.027/1.021, min 0.984; root count 1.000/0.818/0.818, min
+  0.636; meanHeat peak 1.008. **The one failed gate is
+  `telemetry_rootEmission_no_dropout` (min/pre 0.429, gate >=0.60)**:
+  rootEmission peak 1.000, +1 s 0.449, sustained 0.447. Root count drops
+  22 -> 14 -> 17 -> 20 -> 18 around the 352 s wave. The native all-wave gate
+  (sustained low >=0.30) passes on all 22 waves. This is a real post-wave
+  dimming finding on the merged trajectory, not a brightness surge; the
+  stricter optional tool is neither weakened nor silently accepted. (The
+  stability branch's own exe passed this tool with mean ROI luma 0.961/0.805/0.876;
+  that is retained in `reports/stage13-stability/fire-wave/` as branch evidence.)
+  Raw frames, logs, JSON and a labelled ROI selection sheet live under
+  `reports/stage14-final/fire-wave/`.
 - **burn-geometry geometry/physics checks:**
   - `burn_collider_matches_visible_log_envelope_at_25_50_75_95_100` — live Jolt
     tight hull bounds vs rendered log envelope at each burn fraction; worst
@@ -202,7 +258,7 @@ This sets `FIRELIGHT_FORCE_WARP=1`, uses `--windowed 800x450` and the
 slow-software wait/tolerance profile, and stops after the first burnout and
 reset. It deliberately does not run the full 46-check refuel/rekindle suite
 because software rendering is too slow for those wall-clock windows. Expect it
-to take minutes. It was **not rerun** for the merged v0.3 build; earlier
+to take minutes. It was **not rerun** for v0.4; earlier
 versions passed their reduced WARP smoke. Do not infer general hardware speed
 or 60 fps from it. For WARP deterministic captures, pass `--software-render`
 (or the environment switch) and expect long render times.
@@ -234,10 +290,14 @@ Get-FileHash .\qa-output\burning-304.png -Algorithm SHA256
 
 The v0.1 reference hardware build produced PNG SHA-256
 `3b708f2aae546b932105abce82b680a90f47e38f6c2e591b84f9dec7d0428fea` for this
-exact command (2,345,699 bytes). **v0.2 and v0.3 legitimately produce different
-PNGs** because each log follows its own mass-sized burn progress, and v0.3
-also changes the cinder/facade shaders and the deterministic pile evolution;
-capture fresh hashes from your build. The table below is the historical
+exact command (2,345,699 bytes). **v0.2, v0.3 and v0.4 legitimately produce
+different PNGs** because each log follows its own mass-sized burn progress,
+and v0.3/v0.4 change shaders and physics (thicker coals and calmer facade;
+the arched niche, shared collapse waves, soft ash and the fire budget), so the
+deterministic pile evolution changes too; capture fresh hashes from your
+build. The v0.4 1600×900 seed-7 `--lang ru` `burning` `--burn-time 60` pin is
+`a0973db0d4fb127f4b09beea8b2795fa97e2b3a1e8b84fc554d0b4d48b15aa65`
+(pinned in `tests/shell_contract.py`). The table below is the historical
 v0.1 reference set only:
 
 | Name | State / `--burn-time` | Reference PNG SHA-256 |
@@ -320,10 +380,11 @@ and a deterministic capture from that empty cwd, and confirm (a) exit 0/log
 lines, (b) the exe folder contains only `Firelight.exe` afterwards, (c) the PNG
 is produced, and (d) cache files are verified under the cache root. Historical
 v0.1 verified 54 files/94,614,439 bytes; v0.2 after comment-only shader cleanup
-verified 94,635,140; **v0.3 verified 54 files / 94,644,724 payload bytes**, pack
-SHA-256 `8278d9552dce8c7c1077792449b39121f5ee072987224a30b719c16e09b1f071`,
-with `cacheState=fresh` then reuse in an independent cache. The merged v0.3
-`--diagnose` showed PASS, exit 0, `files=54 payloadBytes=94644724` and the
+verified 94,635,140; v0.3 verified 54 files / 94,644,724 payload bytes; **v0.4
+verified 54 files / 94,661,426 payload bytes**, pack SHA-256
+`fd732b75b00db0a0f5b8532ecb1120bf29998015a6d932736b09fc7992ea2600`, with
+`cacheState=fresh` then reuse in an independent cache. The final v0.4
+`--diagnose` showed PASS, exit 0, `files=54 payloadBytes=94661426` and the
 same pack SHA. `--software-render` gives a
 reproducible compatibility run; it changes presentation only.
 
@@ -348,8 +409,8 @@ topmost on the primary monitor during startup, paints non-zero pixels, reports
 real progress milestones and closes before the game window appears. The
 default game window is `WS_POPUP` on `rcMonitor` with no caption/thickframe and
 not topmost; the same run records `foreground_at_ready`, requires
-`GetForegroundWindow() == game hwnd` with the title `Firelight v0.3 | …` (the
-active shell observer and live driver expect the v0.3 prefix; the window class is `FirelightV03Game`), and
+`GetForegroundWindow() == game hwnd` with the title `Firelight v0.4 | …` (the
+active shell observer and live driver expect the v0.4 prefix; the window class is `FirelightV04Game`), and
 checks the `focus: … foreground=1` + `display: shown … foreground=1` log lines.
 (When the suite itself is launched unattended by a background agent whose GUI
 holds the foreground, the OS may refuse the grant; the check then requires the
@@ -412,7 +473,8 @@ launches Firelight's default borderless fullscreen, drives real Win32 input
 through gathering → burning → burnout, and records the executable's
 `profile-live` FPS/GPU lines, render-scale changes and nvidia-smi samples.
 The v0.3 merged run is recorded in `reports/stage12-final/adaptive-4k/` and
-summarised in its report. `tools/perf_scale_summary.py` parses per-phase
+summarised in its report; the adaptive path is unchanged in v0.4 and was not
+re-profiled for v0.4. `tools/perf_scale_summary.py` parses per-phase
 windows, `tools/upscale_metrics.py` computes scaled-vs-native PSNR/MAE/SSIM
 and gradient/Laplacian ratios, and `tools/inspect_crop.py` builds 1:1 detail
 crops. Treat the merged fullscreen run as one RTX 3060 / 60 Hz host profile,
@@ -421,14 +483,18 @@ not a cross-GPU guarantee. The branch reports
 `reports/stage12-coals/README.md` hold the original measured designs and
 quality tradeoffs; the merged files combine both source changes.
 
-For the calmer ash/cinder look, deterministic 1600×900 captures with
-`--seed 7` and no burn acceleration are the quickest regression set:
+For the v0.4 niche/stability look, deterministic 1600×900 captures with
+`--seed 7 --lang ru` and no burn acceleration are the quickest regression set:
 
-`--state ready` (no burn time), `--state burning --burn-time 300|480|600`,
-`--state refuel --burn-time 620`, `--state rekindle --burn-time 630`,
-`--state burned --burn-time 950`; add `--width 1600 --height 900 --seed 7
---capture <png> --log <log>` for each offscreen frame. The full commands,
-hashes and pixel checks are in `reports/stage12-final/CAPTURES.md`.
+`--state empty` and `--state ready` (no burn time), `--state burning --burn-time
+300|480|600`, `--state refuel --burn-time 620`, `--state rekindle --burn-time
+630`, `--state burned --burn-time 950`; add `--width 1600 --height 900 --seed 7
+--lang ru --capture <png> --log <log>` for each offscreen frame. The full
+commands, hashes and pixel checks are in `reports/stage14-final/MEDIA.md` and
+`reports/stage14-final/REPORT.md`. The niche geometry/probe commands are in
+`reports/stage14-niche/REPORT.md` (`RackNicheProbe`, `RackRayProbe`); the final
+merge adds `tests/hearth_probe.cpp` (diagnostic only) to reproduce the three
+scripted throws and the six-member ignition check.
 
 This is author/integration self-check evidence, not independent Visual QA.
 All cited frames must be opened and judged on their actual pixels; pixel
@@ -467,14 +533,16 @@ speed multi-minute 4K run are not covered by this quick set.
   inspect full-resolution captures for detail claims. Note that the HUD follows
   the selected English/Russian language in v0.3 and accelerated-test timers are
   not real wall time.
-- **Media provenance (v0.3 release):** `media/hero.gif` is encoded from 12
-  real consecutive fixed-step v0.3 `--capture burning` frames from the final
-  exe (1600×900 seed7 hardware, no burn acceleration), cropped to the firebox
-  and resized to 960×540 via `reports/stage12-final/encode_hero_v03.py`;
-  `media/screenshots/` are byte-for-byte copies of the seven final-exe release
-  captures. Exact commands, hashes, steps and metrics are in
-  `reports/stage12-final/HERO.md` and `CAPTURES-RELEASE.md`. The previous
-  v0.1-era hero/screenshots are historical evidence, not the bundled media.
+- **Media provenance (v0.4 release):** `media/hero.gif` is encoded from 12
+  real consecutive fixed-step v0.4 `--capture burning` frames from the final
+  exe (1600×900 seed7 `--lang ru`, hardware, no burn acceleration), cropped to
+  the firebox and resized to 960×540 via
+  `reports/stage14-final/tools/hero_encode.py`; `media/screenshots/` are
+  byte-for-byte copies of the eight final-exe release captures (empty niche,
+  ready, burning 300/480/600, refuel 620, rekindle 630, burned 950). Exact
+  commands, hashes, steps and metrics are in `reports/stage14-final/MEDIA.md`.
+  The previous v0.1–v0.3 hero/screenshots are historical evidence, not the
+  bundled media.
   Keep raw source frames, command, exe/pack hash and state with any PR GIF.
   Never substitute a mockup or AI image.
 

@@ -96,6 +96,34 @@ inline constexpr double kBurnRefMassKg = 0.80;      // kg, pristine Jolt hull ma
 inline constexpr double kBurnMassExponent = 0.60;   // heuristic mass -> duration exponent
 inline constexpr double kBurnDurationMin = 240.0;   // s (4:00) clamp, lower guard
 inline constexpr double kBurnDurationMax = 960.0;   // s (16:00) clamp, upper guard
+// [collapse waves] Global wall-clock quantisation of the staged collider /
+// mesh collapse.  Per-log horizons stay mass-sized (the lightest shipped log
+// still finishes at ~365 s, the heaviest at ~792 s in the scripted burn), but
+// a stage is only APPLIED at the next shared wave boundary, 32 s of the global
+// combustion clock (near the v0.1 average cadence: 20 stages across 600 s).
+// The interval was swept over 24..36 s on the seed-7 scripted burn (reports/
+// stage13-stability): 36 s overshoots the per-step impulse budget (7.27 mm);
+// 24-25 s adds wake bursts / late micro-wakes; 30 s leaves only 11.4 s before
+// the final end-of-fire flush; 32 s keeps every wave-spacing and end gap above
+// 30 s and produces no awake step more than 2 s after a rebuild.  At a wave
+// every burning log snaps to its own current target
+// stage in ONE fixed step, so Jolt's SetShape(Activate) wakes the resting
+// contact island once per wave instead of once per log-stage deadline
+// (v0.2/v0.3: ~105 desynchronised pulses vs 20 shared waves in v0.1).  A log
+// enrolled later (refuel / rekindle) simply joins the next global wave; its
+// own finish deadline still ends heat/flames immediately, while the terminal
+// stage-20 ember lump is applied at the next wave (and flushed immediately once
+// no member is left).  Char colour / heat stay on the normalised per-log burn
+// clock.  Between waves the applied stage (collider AND rendered dimensions)
+// is held exactly, so the pile can sleep.  burnTime_ is the global combustion clock (it keeps
+// running through refuel, pauses while BurnedOut, and is never reset by a
+// later ignition).
+inline constexpr double kBurnWaveIntervalSec = 32.0;
+// Wave index of a global combustion-clock time: floor(t / interval), 0 for the
+// initial interval [0, interval).  One shared index per fixed step for all logs.
+inline long long BurnWaveIndexAt(double burnTimeSec) {
+    return burnTimeSec > 0.0 ? static_cast<long long>(burnTimeSec / kBurnWaveIntervalSec) : 0LL;
+}
 // Pure mass -> full-burn duration mapping in combustion-clock seconds.  Exactly
 // kBurnRefDuration at kBurnRefMassKg; monotone increasing; clamped to
 // [kBurnDurationMin, kBurnDurationMax].  A non-finite / non-positive mass is
@@ -164,6 +192,8 @@ struct SimBody {
     // combustion-clock seconds (physics dt * FIRELIGHT_BURN_SCALE).
     bool consumed = false;    // terminal: converted to embers/ash, never burns again
     double burnClock = 0.0;   // effective hot seconds accumulated through gate(heat)
+    // NOTE: burnClock is the per-log thermal clock; the collider collapse wave
+    // is scheduled on the GLOBAL burnTime_ (kBurnWaveIntervalSec), not here.
     double age = 0.0;         // combustion seconds since this log joined the fire
     double bornAt = -1.0;     // burnTime_ at enrollment; -1 = never ignited
     // [mass-sized burn] per-log horizon fixed at enrollment from the PRISTINE wood
@@ -384,6 +414,13 @@ public:
     std::vector<LogContactSource> LogContactSources(std::uint32_t id) const;
     // [contact fire] contact-rooted flame tongues packed into the render state.
     const std::vector<FireRoot>& FireRoots() const { return fireRoots_; }
+    // [fire-wave stability] Current total root emission (sum height*intensity);
+    // this is the quantity the emission budget bounds across a collapse wave.
+    double FireRootEmissionSum() const {
+        double s = 0.0;
+        for (const FireRoot& r : fireRoots_) s += (double)r.H * (double)r.intensity;
+        return s;
+    }
     int FireRootPatchCount() const { return fireRootPatchCount_; }   // unique real contact patches (after dedupe)
     int FireRootCandCount() const { return fireRootCandCount_; }     // raw one-sided contact entries considered
     const ActionInfo& LastAction() const { return last_; }
@@ -438,6 +475,23 @@ private:
     std::vector<CachedContact> rootCache_[16];   // [contact fire] fuller manifold for flame tongues (thermal timing untouched)
     int noContactSteps_[16] = {};   // active-without-contact grace counter (0.25 s)
     std::uint64_t shapeRevSeen_[16] = {};   // [burn geometry] last Jolt hull revision consumed per log
+    long long lastCollapseWave_ = 0;        // [collapse waves] last global wave index applied by SyncBurnShapes
+    // [fire-wave stability] Total fire-root emission budget = sum(root.H *
+    // root.intensity).  A collider wave regenerates the Jolt contact cache and
+    // can create many more contact patches in one step (measured: 17 -> 29
+    // roots at the 352 s wave, root emission 2.38 -> 5.81) even though the
+    // burning logs' heat/fire strength did not change.  To stop that contact
+    // topology refresh from multiplying the rendered flame brightness, the
+    // total root emission may rise by at most 6 % of the budget per COMBUSTION
+    // second once the fire is 6 s old (the first 6 s allow a fast natural
+    // ignition ramp); new contacts are
+    // still used for shape/position (anchored to the real hull), but their
+    // intensities are scaled to this budget.  Real drops (consumed logs, fade,
+    // fewer contacts) are applied immediately.  Both constants are defined
+    // at the end of GameSession::UpdateFireRoots.
+    double fireRootEmissionBudget_ = 0.0;
+    bool fireRootBudgetValid_ = false;
+    double fireRootBudgetBirthTime_ = 0.0;   // burnTime_ of the first frame of this budget (reset on ignite/rekindle)
     Lcg rng_{1u};
     float seed_ = 7.0f;
     double flameAcc_ = 0.0;

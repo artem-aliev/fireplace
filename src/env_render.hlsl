@@ -86,29 +86,44 @@ SamplerState gSamp : register(s0);
 #define E_HMAX    0.125       // upper bound of the ash height field
 #define E_TILEU   1.880       // brick tile width in metres  (2048 px = ~8.36 bricks)
 #define E_TILEV   2.160       // brick tile height in metres (2048 px = 30 courses)
-// Firewood bay: the right-hand part of the facade below the brick breast opens
-// into a shallow brick-lined niche that houses the rack.  Its floor is the same
-// y = 0 room floor and it extends behind the old facade plane to E_NICHE_ZB, so
-// the rack's Jolt static boxes (z -0.245..0.275) and the twelve spares they
-// carry no longer intersect a backdrop wall: all four feet stand on the visible
-// floor and the room floor continues underneath the case.  The opening bounds
-// sit just outside the drawn rack silhouette (x 0.763..1.437) and below its
-// base deck / back boards, so only the recessed floor and a thin shadow reveal
-// are seen around the timber.
-#define E_NICHE_X0  0.740
-#define E_NICHE_X1  1.460
-#define E_NICHE_ZB -0.300
-#define E_NICHE_TOP 0.350
-// Firewood rack footprint used for floor contact occlusion only.  These must
-// stay in step with GameSession::MakeConfig() and 3D::World's rack_*
-// static colliders (cx 1.10, half width 0.312, board 0.025, back Z -0.22,
-// front Z 0.25): the drawn case + foot blocks span x 0.763..1.437,
-// z -0.245..0.275, with the four post axes at x 0.773 / 1.427 and z -0.235 / 0.265.
-#define E_RACK_X0  0.763
-#define E_RACK_X1  1.437
-#define E_RACK_Z0 -0.245
-#define E_RACK_Z1  0.275
-#define E_RACK_FOOT 0.0225
+// [wood niche] WOOD NICHE — the right-hand wing of the brick facade is
+// opened as a wide, deep, segmental-arched firewood recess instead of carrying
+// the old freestanding display cabinet.  Everything is derived from the
+// fireplace opening so the two read as one architectural composition:
+//   * sill  y = 0.000 = firebox floor (the same room flagstones run into it)
+//   * springline y = E_NICHE_SPRING = firebox springline E_SPRING = 0.430
+//   * rise 0.150 -> crown y = 0.580 = firebox arch crown = mantel underside
+//   * the semicircular-segment radius is recomputed from the wider opening,
+//     so the niche is a shallower cousin of the firebox arch (same crown,
+//     same springline, same keystone level).
+//   * back wall z = E_NICHE_ZB -0.520, facade plane z = E_ZF +0.035: 0.555 m
+//     of clear recess depth.  The three thick timber shelves (static slabs in
+//     GameSession::MakeConfig, drawn as rough boards by RackPS) and the twelve
+//     split-log spares sit entirely inside.  A dressed-stone archivolt of
+//     E_NICHE_RING width frames the opening; carved stone corbels carry the
+//     shelves (envPropsSDF).  There are no cabinet feet/posts on the floor.
+#define E_NICHE_X0   0.630
+#define E_NICHE_X1   1.590
+#define E_NICHE_CX   1.110
+#define E_NICHE_HW   0.480
+#define E_NICHE_ZB  -0.520
+#define E_NICHE_SPRING 0.430
+#define E_NICHE_RISE   0.150
+#define E_NICHE_R  0.843
+#define E_NICHE_YC -0.263
+#define E_NICHE_RING 0.080
+// Shelf slabs / stone corbels (mirror WorldConfig in the physics header and
+// GameSession::MakeConfig() + the RackBoxDraw planks built in final_session.cpp):
+//   shelves x 0.710..1.510, z -0.520..-0.020, tops 0.190 / 0.3255 / 0.4605,
+//   thickness 0.042 / 0.035 / 0.035 (undersides 0.148 / 0.2905 / 0.4255).
+#define E_SHELF_X0   0.710
+#define E_SHELF_X1   1.510
+// Corbel centres sit near the shelf ENDS (x 0.746..0.834 and 1.422..1.510),
+// outside the stored logs (x 0.818..1.428), so every shelf visibly rests on
+// two carved brackets from the wide camera instead of hiding them behind wood.
+#define E_CORBEL_X0  0.790
+#define E_CORBEL_X1  1.466
+#define E_CORBEL_HW  0.044
 
 // surface kinds
 #define K_NONE   0
@@ -123,6 +138,20 @@ SamplerState gSamp : register(s0);
 
 float envArchY(float x) {
     return E_YC + sqrt(max(E_RARCH * E_RARCH - x * x, 0.0));
+}
+// [wood niche] crown line of the right-hand arched firewood niche:
+// a segmental arch springing at E_NICHE_SPRING and crowning at y = 0.580.
+float envNicheArchY(float x) {
+    float dx = x - E_NICHE_CX;
+    return E_NICHE_YC + sqrt(max(E_NICHE_R * E_NICHE_R - dx * dx, 0.0));
+}
+// distance (in the facade plane) from a point to the niche opening silhouette
+float envNicheDist(float x, float y) {
+    float dxc = clamp(x, E_NICHE_X0, E_NICHE_X1) - E_NICHE_CX;
+    float ay = E_NICHE_YC + sqrt(max(E_NICHE_R * E_NICHE_R - dxc * dxc, 0.0));
+    float ox = max(max(E_NICHE_X0 - x, x - E_NICHE_X1), 0.0);
+    float oy = max(y - ay, 0.0);
+    return length(float2(ox, oy));
 }
 
 // -----------------------------------------------------------------------------
@@ -194,6 +223,27 @@ float envPropsSDF(float3 p) {
         float cx = (ci == 0) ? -0.526 : 0.526;
         d = min(d, sdRoundBox(p - float3(cx, 0.571, E_ZF + 0.035), float3(0.040, 0.019, 0.040), 0.008));
         d = min(d, sdRoundBox(p - float3(cx, 0.543, E_ZF + 0.026), float3(0.029, 0.018, 0.032), 0.009));
+    }
+    // [wood niche] carved dressed-stone corbels carrying the three
+    // thick timber shelves inside the arched niche.  Each is a stepped bracket
+    // clearly readable from the room: a long upper block running from the back
+    // wall to the shelf front (top = shelf underside 0.1480 / 0.2905 / 0.4255 =
+    // shelf top - slab thickness) and a shorter, narrower lower step set back
+    // 7.5 cm behind the shelf front.  The lower step ends 8.8 cm below the
+    // underside, clearing the log row on the next shelf down by ~2 cm.  Only
+    // evaluated for points inside the niche volume, so fireplace/mantel rays
+    // pay nothing extra for them.
+    if (p.z < 0.02 && p.x > E_NICHE_X0 && p.x < E_NICHE_X1 && p.y < 0.55) {
+        for (int si = 0; si < 3; si++) {
+            float u = (si == 0) ? 0.1480 : ((si == 1) ? 0.2905 : 0.4255);
+            for (int ci = 0; ci < 2; ci++) {
+                float cxx = (ci == 0) ? E_CORBEL_X0 : E_CORBEL_X1;
+                // upper capital block: y [u-0.042, u], z [-0.520, -0.030], x cxx +-0.044
+                d = min(d, sdRoundBox(p - float3(cxx, u - 0.021, -0.275), float3(E_CORBEL_HW, 0.021, 0.245), 0.007));
+                // lower step: y [u-0.088, u-0.040], z [-0.520, -0.105], x cxx +-0.034
+                d = min(d, sdRoundBox(p - float3(cxx, u - 0.064, -0.3125), float3(0.034, 0.024, 0.2075), 0.008));
+            }
+        }
     }
     return d;
 }
@@ -346,7 +396,9 @@ EnvHit envTrace(float3 ro, float3 rd) {
     float tF = (E_ZF - ro.z) / rd.z;
     float3 pF = ro + rd * tF;
     bool inOpening = (abs(pF.x) < E_W) && (pF.y > 0.0) && (pF.y < envArchY(pF.x));
-    bool inNiche = (pF.x > E_NICHE_X0) && (pF.x < E_NICHE_X1) && (pF.y > 0.0) && (pF.y < E_NICHE_TOP);
+    // [wood niche] the opening is a segmental arch: same sill (0) and
+    // crown (0.580) as the firebox, x 0.640..1.660
+    bool inNiche = (pF.x > E_NICHE_X0) && (pF.x < E_NICHE_X1) && (pF.y > 0.0) && (pF.y < envNicheArchY(pF.x));
 
     if (tF > 0.02 && !inOpening && !inNiche && pF.y >= 0.0 && tF < h.t) {
         h.t = tF; h.kind = K_FACADE; h.p = pF; h.n = float3(0.0, 0.0, 1.0);
@@ -383,35 +435,48 @@ EnvHit envTrace(float3 ro, float3 rd) {
         }
         if (tInt < h.t) { h.t = tInt; h.kind = kInt; h.p = ro + rd * tInt; h.n = nInt; }
     }
-    // ---- 5. firewood bay: brick-lined niche behind the facade opening ----------
+    // ---- 5. [wood niche] arched firewood niche behind the right wing ---
     if (inNiche) {
         float tInt = 1.0e9; int kInt = K_NONE; float3 nInt = float3(0.0, 0.0, 1.0);
-        // back wall at z = E_NICHE_ZB
+        // back wall at z = E_NICHE_ZB, clipped to the arched opening silhouette
         float tB = (E_NICHE_ZB - ro.z) / rd.z;
         if (tB > tF && tB < tInt) {
             float3 pb = ro + rd * tB;
-            if (pb.x >= E_NICHE_X0 && pb.x <= E_NICHE_X1 && pb.y >= 0.0 && pb.y <= E_NICHE_TOP) {
+            if (pb.x >= E_NICHE_X0 && pb.x <= E_NICHE_X1 && pb.y >= 0.0 && pb.y <= envNicheArchY(pb.x)) {
                 tInt = tB; kInt = K_NICHE; nInt = float3(0.0, 0.0, 1.0);
             }
         }
-        // brick side reveals at x = E_NICHE_X0 / E_NICHE_X1
+        // brick jamb reveals at x = E_NICHE_X0 / E_NICHE_X1: from the sill up to
+        // the springline, where the segmental barrel soffit takes over
         if (abs(rd.x) > 1.0e-6) {
             float xs = (rd.x > 0.0) ? E_NICHE_X1 : E_NICHE_X0;   // wall on the side the ray travels toward
             float tS = (xs - ro.x) / rd.x;
             if (tS > tF && tS < tInt) {
                 float3 ps = ro + rd * tS;
-                if (ps.y >= 0.0 && ps.y <= E_NICHE_TOP && ps.z >= E_NICHE_ZB && ps.z <= E_ZF) {
+                if (ps.y >= 0.0 && ps.y <= E_NICHE_SPRING + 0.003 && ps.z >= E_NICHE_ZB && ps.z <= E_ZF) {
                     tInt = tS; kInt = K_NICHE; nInt = float3(-sign(rd.x), 0.0, 0.0);
                 }
             }
         }
-        // soffit of the bay (only seen from below; kept for a complete shell)
-        if (rd.y > 1.0e-6) {
-            float tC = (E_NICHE_TOP - ro.y) / rd.y;
-            if (tC > tF && tC < tInt) {
-                float3 pc = ro + rd * tC;
-                if (pc.x >= E_NICHE_X0 && pc.x <= E_NICHE_X1 && pc.z >= E_NICHE_ZB && pc.z <= E_ZF) {
-                    tInt = tC; kInt = K_NICHE; nInt = float3(0.0, -1.0, 0.0);
+        // segmental barrel soffit: the inside of the cylinder (centre E_NICHE_CX,
+        // E_NICHE_YC; radius E_NICHE_R) extruded along z from the back wall to
+        // the facade.  Exit root, same formulation as the firebox vault.
+        float aV = rd.x * rd.x + rd.y * rd.y;
+        if (aV > 1.0e-8) {
+            float rx = ro.x - E_NICHE_CX;
+            float ry = ro.y - E_NICHE_YC;
+            float bV = 2.0 * (rx * rd.x + ry * rd.y);
+            float cV = rx * rx + ry * ry - E_NICHE_R * E_NICHE_R;
+            float disc = bV * bV - 4.0 * aV * cV;
+            if (disc > 0.0) {
+                float tV = (-bV + sqrt(disc)) / (2.0 * aV);
+                if (tV > tF && tV < tInt) {
+                    float3 pv = ro + rd * tV;
+                    if (pv.x >= E_NICHE_X0 - 0.004 && pv.x <= E_NICHE_X1 + 0.004 &&
+                        pv.y >= E_NICHE_SPRING - 0.004 && pv.z >= E_NICHE_ZB && pv.z <= E_ZF) {
+                        tInt = tV; kInt = K_NICHE;
+                        nInt = normalize(float3(-(pv.x - E_NICHE_CX), -(pv.y - E_NICHE_YC), 0.0));
+                    }
                 }
             }
         }
@@ -523,6 +588,84 @@ EnvSurf envStone(float3 p, float3 Ng, float tile, float3 tint, float soot, float
     s.emission = float3(0.0, 0.0, 0.0);
     s.region = region;
     s.sheen = 0.10 * (1.0 - soot);
+    s.occDirect = 1.0;
+    return s;
+}
+
+// [wood niche] dressed-stone archivolt framing the arched wood niche on
+// the facade plane.  A flat architectural surround (it never occludes the logs
+// or shelves; it is material + joint + arris shading on the wall face) made of
+// radial voussoirs over the arch and two-course bed-jointed jamb stones below
+// the springline.  p is the facade hit point, dN = envNicheDist(p.xy).
+EnvSurf envNicheSurround(float3 p, float dN) {
+    float3 Ng = float3(0.0, 0.0, 1.0);
+    float dxr = p.x - E_NICHE_CX;
+    float dyr = p.y - E_NICHE_YC;
+    float rad = sqrt(dxr * dxr + dyr * dyr);
+    const float NV = 13.0;
+    float blockTint = 1.0, joint = 0.0, jside = 0.0;
+    float3 Tj = float3(1.0, 0.0, 0.0);
+    bool archPart = (p.y > E_NICHE_SPRING - 0.002);
+    if (archPart) {
+        // radial voussoirs: 13 wedge stones from spring to spring, crown wedge on top
+        float ang = atan2(dyr, dxr);
+        float a0 = atan2(E_NICHE_SPRING - E_NICHE_YC, E_NICHE_HW);
+        float a1 = ENV_PI - a0;
+        float t01 = saturate((ang - a0) / (a1 - a0));
+        float v = t01 * NV;
+        float vi = floor(v);
+        float vf = frac(v);
+        float wedgeArc = rad * (a1 - a0) / NV;
+        float jd = min(vf, 1.0 - vf) * wedgeArc;
+        joint = 1.0 - smoothstep(0.0012, 0.0048, jd);
+        blockTint = 0.86 + 0.26 * eh21(float2(vi, 11.7));
+        // the central crown wedge is the keystone: a little paler and more tooled
+        if (abs(vi - floor(NV * 0.5)) < 0.5) blockTint *= 1.07;
+        jside = sign(vf - 0.5);
+        // tangential direction around the arch: joints are radial -> face tilts sideways
+        Tj = normalize(float3(-dyr, dxr, 0.0));
+    } else {
+        // jamb stones below the springline: bed joints every second brick course
+        // (E_TILEV/30 per course), so they line up with the facade brickwork
+        float c2 = (p.y / E_TILEV + 0.61) * 15.0;          // 30 courses / 2
+        float cf = frac(c2);
+        float jd = min(cf, 1.0 - cf) * (2.0 * E_TILEV / 30.0);
+        joint = 1.0 - smoothstep(0.0012, 0.0046, jd);
+        blockTint = 0.87 + 0.24 * eh21(float2(floor(c2), p.x < E_NICHE_CX ? 3.1 : 7.3));
+        jside = sign(cf - 0.5);
+        Tj = float3(0.0, 1.0, 0.0);
+    }
+    // aged, dust-darkened limestone: slightly greyer than the mantel above,
+    // darker toward the mantel overhang and the springline.
+    float soot = saturate(0.08 + 0.15 * smoothstep(0.485, 0.585, p.y) + 0.07 * efbm(p.xy * 9.0 + 2.4));
+    float ao = 1.0 - 0.20 * (1.0 - smoothstep(0.0, 0.018, E_NICHE_RING - dN));   // dirt line at the outer edge
+    ao *= 0.86 + 0.14 * smoothstep(0.0, 0.09, p.y);
+    float3 tint = float3(1.34, 1.25, 1.10);
+    EnvSurf s = envStone(p, Ng, 0.46, tint, soot, ao, 1);
+    // chisel tooling, per-block tone, lime bloom and worn arrises
+    float tool = evn(float2(p.x * 74.0, p.y * 235.0) + float2(2.1, 5.3)) * 0.62
+               + evn(float2(p.x * 175.0, p.y * 92.0) + 7.1) * 0.38;
+    s.albedo *= blockTint * (0.86 + 0.26 * tool);
+    float wear = smoothstep(0.42, 0.74, efbm(p.xy * 21.0 + 2.7));
+    s.albedo *= 0.87 + 0.24 * wear;
+    s.albedo *= 1.0 - 0.68 * joint;
+    s.rough = saturate(s.rough + 0.12 * joint - 0.05 * wear + 0.06 * soot);
+    // joint sidewalls tilt the shading normal across each bed/radial joint
+    s.N = normalize(s.N + Tj * (jside * 0.60 * joint));
+    // arris where the dressed stone turns down into the brick lining: wear the
+    // pale limestone and bend the normal into the opening over ~12 mm
+    float inner = 1.0 - smoothstep(0.0, 0.013, dN);
+    const float ge = 0.0015;
+    float2 gd = float2(envNicheDist(p.x + ge, p.y) - envNicheDist(p.x - ge, p.y),
+                       envNicheDist(p.x, p.y + ge) - envNicheDist(p.x, p.y - ge));
+    float gl = length(gd);
+    if (gl > 1.0e-5) {
+        float2 inw = -gd / gl;
+        s.N = normalize(s.N + float3(inw.x, inw.y, 0.0) * (0.78 * pow(inner, 1.5)));
+    }
+    float wearEdge = inner * (0.38 + 0.40 * smoothstep(0.30, 0.72, evn(p.xy * 105.0 + 3.3)));
+    s.albedo = lerp(s.albedo, s.albedo * 1.16 + float3(0.012, 0.010, 0.007), wearEdge * 0.55);
+    s.region = 1;
     s.occDirect = 1.0;
     return s;
 }
@@ -648,42 +791,28 @@ EnvSurf envRoomFloor(float3 p) {
     float sn = evn(q * 31.0 + float2(3.1, 8.7));
     alb = lerp(alb, alb * float3(0.62, 0.60, 0.60) + float3(0.008, 0.007, 0.006), saturate(stain * (0.45 + 0.35 * sn)));
 
-    // firewood rack: soft body occlusion under the case + four tight contact
-    // rings around the foot blocks (footprint constants mirror MakeConfig()).
-    float2 rc = float2(0.5 * (E_RACK_X0 + E_RACK_X1), 0.5 * (E_RACK_Z0 + E_RACK_Z1));
-    float2 rh = float2(0.5 * (E_RACK_X1 - E_RACK_X0), 0.5 * (E_RACK_Z1 - E_RACK_Z0));
-    float2 rq = q - rc;
-    float2 rd = abs(rq) - rh;
-    float sdRack = length(max(rd, 0.0)) + min(max(rd.x, rd.y), 0.0);
-    float under = 1.0 - smoothstep(-0.025, 0.105, sdRack);         // 1 under the case, soft edge outside
-    ao *= lerp(1.0, 0.56, under);
-    alb *= lerp(1.0, 0.80, under);
-    // key light comes from (-0.50, 0.72, 0.50): the case shadow slides to +x, -z
-    float2 rds = abs(rq - float2(0.085, -0.085)) - (rh + float2(0.035, 0.035));
-    float sdSoft = length(max(rds, 0.0)) + min(max(rds.x, rds.y), 0.0);
-    float soft = 1.0 - smoothstep(-0.03, 0.19, sdSoft);
-    ao *= 1.0 - 0.12 * soft;
-
-    float footOcc = 0.0;
-    for (int fa = 0; fa < 2; fa++) {
-        for (int fb = 0; fb < 2; fb++) {
-            float2 fc = float2(lerp(0.773, 1.427, (float)fa), lerp(-0.235, 0.265, (float)fb));
-            float2 fd = abs(q - fc) - E_RACK_FOOT;
-            float sdF = length(max(fd, 0.0));                     // rounded square of the foot block
-            float dd = length(q - fc - float2(0.012, -0.012)) - 0.026; // small down-light tail
-            footOcc = max(footOcc, 1.0 - smoothstep(0.0, 0.085, min(sdF, dd)));
-        }
-    }
-    ao *= 1.0 - 0.50 * footOcc;
-    alb *= 1.0 - 0.22 * footOcc;
+    // [wood niche] The recessed floor of the arched wood niche.  No
+    // cabinet stands here any more: no deck shadow, no foot-block contact
+    // rings.  The same hand-cut flagstones simply continue into the recess,
+    // where the brick jambs, the three thick shelf slabs and the arched soffit
+    // trap the light.  Depth AO + a blocked-key factor darken the flags toward
+    // the back wall and the two jambs; the mouth keeps the room-flagstone look.
+    float bay = inBay * step(q.y, E_ZF);                               // 1 on the recessed floor only
+    float bayDepth = saturate((q.y - E_NICHE_ZB) / (E_ZF - E_NICHE_ZB)); // 0 back .. 1 mouth
+    float bayAO = lerp(0.38, 0.92, smoothstep(0.0, 0.64, bayDepth));
+    bayAO *= lerp(0.60, 1.0, smoothstep(0.0, 0.090, min(q.x - E_NICHE_X0, E_NICHE_X1 - q.x)));
+    // the first shelf hangs 14.5 cm above the floor: the strip of flags below
+    // and just in front of its slab is in its soft shadow
+    float shelfShade = bay * lerp(0.80, 1.0, smoothstep(0.0, 0.60, bayDepth));
+    ao *= lerp(1.0, bayAO, bay);
+    alb *= lerp(1.0, lerp(0.68, 1.0, smoothstep(0.0, 0.72, bayDepth)), bay);
+    ao *= lerp(1.0, shelfShade, bay);
 
     // Contact occlusion must bite on the directional key light as well, not only
-    // on ambient: without this the rack cast no readable shadow on the floor.
+    // on ambient: the hearth wall base and the darkened recess floor.
     float directOcc = lerp(0.40, 1.0, smoothstep(0.002, 0.036, dJoint));
     directOcc *= 1.0 - 0.26 * wallOcc;
-    directOcc *= 1.0 - 0.44 * under;
-    directOcc *= 1.0 - 0.16 * soft;
-    directOcc *= 1.0 - 0.64 * footOcc;
+    directOcc *= lerp(1.0, lerp(0.24, 0.95, smoothstep(0.0, 0.70, bayDepth)), bay);
 
     s.albedo = max(alb, 0.0);
     s.N = N;
@@ -691,7 +820,7 @@ EnvSurf envRoomFloor(float3 p) {
     s.ao = saturate(ao);
     s.emission = float3(0.0, 0.0, 0.0);
     s.region = 1;
-    s.sheen = 0.10 * (1.0 - groove) * (1.0 - 0.55 * under);
+    s.sheen = 0.10 * (1.0 - groove) * lerp(1.0, 0.72, bay);
     s.occDirect = saturate(directOcc);
     return s;
 }
@@ -819,35 +948,47 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
         if (hit.kind == K_FACADE) {
             float2 uv = float2(p.x / E_TILEU + 0.37, p.y / E_TILEV + 0.61);
             float dOpen = envOpeningDist(p.x, p.y);
-            float n1 = efbm(float2(p.x * 7.0, p.y * 3.0) + float2(2.3, 5.1));
-            float grimeEdge = exp(-dOpen / 0.085);
-            float soot = saturate(0.62 * grimeEdge + 0.40 * smoothstep(0.50, 0.82, n1) * smoothstep(0.45, 0.62, p.y) * (1.0 - smoothstep(0.0, 0.10, dOpen)));
-            float dust = 0.20 * smoothstep(0.55, 0.8, efbm(p.xy * 11.0 + 7.3)) * smoothstep(0.662, 0.640, p.y);
-            // contact AO: under the mantel overhang, beside the opening edge, under corbels
-            float under = (p.y < 0.582) ? exp(-(0.582 - p.y) / 0.032) : 0.0;
-            float ao = 1.0 - 0.60 * under - 0.38 * exp(-dOpen / 0.026);
-            ao -= 0.30 * exp(-abs(abs(p.x) - 0.526) / 0.075) * smoothstep(0.612, 0.560, p.y) * step(p.y, 0.600);
-            ao -= 0.24 * exp(-abs(p.x) / 0.085) * smoothstep(0.622, 0.560, p.y) * step(p.y, 0.612);
-            // [facade] rounded brick arris around the opening: expose fresh clay
-            // and bend the shading normal toward the reveal inside a 24 mm band.
-            float arris = 1.0 - smoothstep(0.0, 0.024, dOpen);
-            float edgeWear = arris * (0.35 + 0.45 * smoothstep(0.30, 0.70, evn(p.xy * 85.0 + 3.7)));
-            s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, saturate(ao), 1.0, edgeWear);
-            if (arris > 0.001) {
-                float cxn = clamp(p.x, -E_W, E_W);
-                float ayn = envArchY(cxn);
-                float2 ed2 = float2(p.x - cxn, p.y - min(p.y, ayn));
-                float el = length(ed2);
-                if (el > 1.0e-5) {
-                    float2 ed = ed2 / el;
-                    s.N = normalize(s.N - (float3(1.0, 0.0, 0.0) * ed.x + float3(0.0, 1.0, 0.0) * ed.y) * (0.82 * pow(arris, 1.5)));
+            // [wood niche] dressed-stone archivolt around the arched niche
+            float dN = envNicheDist(p.x, p.y);
+            if (dN < E_NICHE_RING) {
+                s = envNicheSurround(p, dN);
+                bounceMask = 0.20;                   // a soft warm lip from the fire
+            } else {
+                float n1 = efbm(float2(p.x * 7.0, p.y * 3.0) + float2(2.3, 5.1));
+                float grimeEdge = exp(-dOpen / 0.085);
+                // damp/dirt halo where the brick meets the stone surround
+                float ringHalo = exp(-(dN - E_NICHE_RING) / 0.050);
+                float soot = saturate(0.62 * grimeEdge + 0.40 * smoothstep(0.50, 0.82, n1) * smoothstep(0.45, 0.62, p.y) * (1.0 - smoothstep(0.0, 0.10, dOpen))
+                                    + 0.20 * ringHalo * smoothstep(0.25, 0.72, n1 + 0.22));
+                float dust = 0.20 * smoothstep(0.55, 0.8, efbm(p.xy * 11.0 + 7.3)) * smoothstep(0.662, 0.640, p.y);
+                // contact AO: under the mantel overhang, beside the opening edge, under corbels
+                float under = (p.y < 0.582) ? exp(-(0.582 - p.y) / 0.032) : 0.0;
+                float ao = 1.0 - 0.60 * under - 0.38 * exp(-dOpen / 0.026);
+                ao -= 0.30 * exp(-abs(abs(p.x) - 0.526) / 0.075) * smoothstep(0.612, 0.560, p.y) * step(p.y, 0.600);
+                ao -= 0.24 * exp(-abs(p.x) / 0.085) * smoothstep(0.622, 0.560, p.y) * step(p.y, 0.612);
+                // the proud stone trim casts a narrow contact shadow on the brick
+                ao -= 0.26 * exp(-(dN - E_NICHE_RING) / 0.016);
+                // [facade] rounded brick arris around the opening: expose fresh clay
+                // and bend the shading normal toward the reveal inside a 24 mm band.
+                float arris = 1.0 - smoothstep(0.0, 0.024, dOpen);
+                float edgeWear = arris * (0.35 + 0.45 * smoothstep(0.30, 0.70, evn(p.xy * 85.0 + 3.7)));
+                s = envBrick(uv, float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, saturate(ao), 1.0, edgeWear);
+                if (arris > 0.001) {
+                    float cxn = clamp(p.x, -E_W, E_W);
+                    float ayn = envArchY(cxn);
+                    float2 ed2 = float2(p.x - cxn, p.y - min(p.y, ayn));
+                    float el = length(ed2);
+                    if (el > 1.0e-5) {
+                        float2 ed = ed2 / el;
+                        s.N = normalize(s.N - (float3(1.0, 0.0, 0.0) * ed.x + float3(0.0, 1.0, 0.0) * ed.y) * (0.82 * pow(arris, 1.5)));
+                    }
                 }
+                // large-scale smoke staining and damp/lichen mottle so the facade is not a clean grid
+                float stain = efbm(p.xy * float2(3.6, 3.0) + float2(6.2, 1.4));
+                s.albedo *= lerp(0.62, 1.04, smoothstep(0.28, 0.72, stain));
+                s.region = 1;
+                bounceMask = 0.30 * exp(-dOpen / 0.085) + 0.07 * arris + 0.10 * ringHalo;   // warm lip glow around the opening
             }
-            // large-scale smoke staining and damp/lichen mottle so the facade is not a clean grid
-            float stain = efbm(p.xy * float2(3.6, 3.0) + float2(6.2, 1.4));
-            s.albedo *= lerp(0.62, 1.04, smoothstep(0.28, 0.72, stain));
-            s.region = 1;
-            bounceMask = 0.30 * exp(-dOpen / 0.085) + 0.07 * arris;   // warm lip glow around the opening
         } else if (hit.kind == K_BACK) {
             float2 uv = float2(p.x / E_TILEU + 0.37, p.y / E_TILEV + 0.61);
             float sx = abs(p.x) / E_W;
@@ -1043,33 +1184,96 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
                 ashLift = 1.0;
             }
         } else if (hit.kind == K_NICHE) {
-            // ---- firewood bay lining: sooted brick back wall + side reveals ----
+            // ---- [wood niche] brick lining of the arched firewood recess ----
+            // Back wall: running bond in the facade's own UV frame (courses and
+            // brick columns continue straight through the opening).  Jambs: the
+            // same V course origin wraps around the corner.  The segmental soffit
+            // is laid in radial rings around the arch, like a brick jack arch.
             float3 Ng = hit.n;
             float lat = efbm(float2(p.z * 9.0 + 2.1, p.y * 5.0 + 1.3));
             if (Ng.z > 0.5) {
                 float2 uv = float2(p.x / E_TILEU + 0.37, p.y / E_TILEV + 0.61);
-                float soot = saturate(0.58 + 0.28 * (lat - 0.45) + 0.20 * efbm(p.xy * 17.0 + float2(3.1, 6.7)));
-                float dust = 0.30 * smoothstep(0.45, 0.78, efbm(p.xy * 12.0 + 5.3)) * (1.0 - smoothstep(0.05, 0.28, p.y));
-                float ao = lerp(0.42, 1.0, smoothstep(0.0, 0.30, p.y));
+                // aged, smoky brick: soot gathers toward the arch and in the damp lower corners
+                float soot = saturate(0.40 + 0.24 * (lat - 0.45) + 0.16 * efbm(p.xy * 17.0 + float2(3.1, 6.7))
+                                      + 0.20 * smoothstep(0.34, 0.57, p.y));
+                float dust = 0.17 * smoothstep(0.45, 0.80, efbm(p.xy * 12.0 + 5.3)) * (1.0 - smoothstep(0.06, 0.30, p.y));
+                float ex = min(p.x - E_NICHE_X0, E_NICHE_X1 - p.x);
+                float ay = envNicheArchY(clamp(p.x, E_NICHE_X0, E_NICHE_X1));
+                float ey = max(ay - p.y, 0.0);
+                // corner AO: dark where the back wall meets the jambs, the floor and the arch
+                float ao = lerp(0.48, 1.0, smoothstep(0.0, 0.20, min(ex, ey + 0.03)));
+                ao *= 0.76 + 0.24 * smoothstep(0.0, 0.30, p.y);
                 s = envBrick(uv, Ng, float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), soot, dust, ao, 0.85, 0.0);
-            } else if (Ng.y > 0.5) {
-                s = envStone(p, Ng, 0.46, float3(0.95, 0.88, 0.80), 0.30, 0.8, 1);   // small bay soffit
+            } else if (Ng.y < 0.0) {
+                // segmental barrel soffit: bricks laid as radial rings around the arch
+                float sn = clamp((p.x - E_NICHE_CX) / E_NICHE_R, -0.999, 0.999);
+                float ang = asin(sn);
+                float arc = E_NICHE_R * ang;
+                float2 uv = float2(p.z / E_TILEU + 0.44, arc / E_TILEV + 0.18);
+                float3 T = float3(0.0, 0.0, 1.0);
+                float3 B = float3(cos(ang), -sin(ang), 0.0);
+                float depth = saturate((p.z - E_NICHE_ZB) / (E_ZF - E_NICHE_ZB));
+                float soot = saturate(0.34 + 0.22 * (lat - 0.45) + 0.16 * smoothstep(0.50, 0.10, depth));
+                float dust = 0.18 * smoothstep(0.48, 0.80, efbm(float2(p.x * 15.0, p.z * 12.0) + float2(5.5, 9.2))) * depth;
+                // dark in the springline corners and against the back wall; the mouth catches fill
+                float ao = lerp(0.42, 1.0, smoothstep(0.0, 0.26, p.z - E_NICHE_ZB));
+                ao *= lerp(0.64, 1.0, smoothstep(0.0, 0.075, p.y - E_NICHE_SPRING + 0.012));
+                s = envBrick(uv, Ng, T, B, soot, dust, ao, 0.74, 0.0);
             } else {
-                float sideSel = step(0.0, Ng.x);
-                float2 uv = float2(p.z / E_TILEU + 0.51 + sideSel * 0.17, p.y / E_TILEV + 0.61);
-                float soot = saturate(0.60 + 0.26 * (lat - 0.45) + 0.16 * efbm(p.zy * 15.0 + 7.1));
-                float dust = 0.22 * smoothstep(0.50, 0.80, efbm(p.zy * 13.0 + 1.9)) * (1.0 - smoothstep(0.05, 0.24, p.y));
-                float ao = lerp(0.40, 1.0, smoothstep(0.0, 0.16, p.y));
-                s = envBrick(uv, Ng, float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), soot, dust, ao, 0.80, 0.0);
+                // brick jamb reveals: x = X0 (normal +x) or x = X1 (normal -x).
+                // u continues the facade's U coordinate round the corner with depth:
+                // right jamb (normal -x) runs toward smaller x, left jamb toward larger x.
+                float xj = (Ng.x > 0.0) ? E_NICHE_X0 : E_NICHE_X1;
+                float along = E_ZF - p.z;
+                float2 uv = float2(xj / E_TILEU + 0.37 + ((Ng.x > 0.0) ? along : -along) / E_TILEU,
+                                   p.y / E_TILEV + 0.61);
+                float3 T = (Ng.x > 0.0) ? float3(0.0, 0.0, -1.0) : float3(0.0, 0.0, 1.0);
+                float soot = saturate(0.30 + 0.22 * (lat - 0.45) + 0.14 * efbm(p.zy * 15.0 + 7.1)
+                                      + 0.16 * smoothstep(0.34, 0.55, p.y));
+                float dust = 0.14 * smoothstep(0.50, 0.80, efbm(p.zy * 13.0 + 1.9)) * (1.0 - smoothstep(0.05, 0.24, p.y));
+                // dark at the floor, the back corner and under the springing of the arch
+                float ao = lerp(0.46, 1.0, smoothstep(0.0, 0.11, p.y));
+                ao *= lerp(0.55, 1.0, smoothstep(0.0, 0.30, p.z - E_NICHE_ZB));
+                ao *= lerp(0.68, 1.0, smoothstep(0.0, 0.09, E_NICHE_SPRING - p.y + 0.05));
+                // worn arris where the reveal brick turns out to the stone archivolt
+                float arrisF = 1.0 - smoothstep(0.0, 0.022, along);
+                float sideWear = arrisF * (0.5 + 0.5 * smoothstep(0.30, 0.70, evn(p.zy * 90.0 + 1.9)));
+                s = envBrick(uv, Ng, T, float3(0.0, 1.0, 0.0), soot, dust, ao, 0.82, sideWear);
+                if (arrisF > 0.001) s.N = normalize(s.N + float3(0.0, 0.0, 1.0) * (0.85 * pow(arrisF, 1.5)));
             }
-            s.region = 1;
-            // recessed under the breast: ambient/fill still reach it, the key does
-            // not — this is what turns the bay into a shaded log-store niche
-            s.occDirect = 0.22 + 0.30 * smoothstep(0.05, 0.32, p.y);
+            s.region = 0;       // interior shading: dim cool fill from the mouth + warm fire bounce
+            s.occDirect = 1.0;
             bounceMask = 0.0;
         } else if (hit.kind == K_STONE) {
             // ---- mantel shelf, keystone, corbels: dressed limestone --------------
             float3 Ng = hit.n;
+            if (p.z < -0.01) {
+                // [wood niche] carved stone corbels carrying the timber shelves.
+                // Dusty dressed limestone echoing the mantel, seen in half-shade: the
+                // exterior rig is attenuated by occDirect (darker toward the back wall,
+                // brighter at the shelf-front capital), and the fire spill still reaches
+                // the bracket fronts.  Top faces are covered by the shelf above them.
+                float underC = saturate(-Ng.y);
+                float topC = saturate(Ng.y);
+                float sootC = saturate(0.04 + 0.12 * underC + 0.08 * efbm(p.xz * 11.0 + p.y * 7.0));
+                float dustC = 0.10 * topC;
+                float aoC = lerp(0.62, 1.0, smoothstep(E_NICHE_ZB, E_NICHE_ZB + 0.20, p.z));
+                // narrow contact shadow where each block meets the back wall
+                aoC *= lerp(0.82, 1.0, smoothstep(0.0, 0.05, p.z - E_NICHE_ZB));
+                float3 tintC = float3(1.46, 1.36, 1.20);
+                s = envStone(p, Ng, 0.38, tintC, sootC, aoC, 1);
+                s.albedo = lerp(s.albedo, s.albedo * 0.72 + float3(0.030, 0.028, 0.024), dustC);
+                // chisel tooling (kept along the bracket) and lime-bloom wear
+                float toolC = evn(float2(p.z * 210.0, p.y * 95.0) + float2(2.1, 5.3)) * 0.60
+                            + evn(float2(p.z * 80.0, p.y * 250.0) + 7.1) * 0.40;
+                s.albedo *= 0.86 + 0.26 * toolC;
+                float wearC = smoothstep(0.40, 0.75, efbm(p.zy * 22.0 + 2.7));
+                s.albedo *= 0.88 + 0.24 * wearC;
+                s.rough = saturate(s.rough + 0.06 + 0.08 * dustC);
+                float cDepth = saturate((p.z - E_NICHE_ZB) / (E_ZF - E_NICHE_ZB));
+                s.occDirect = lerp(0.34, 0.82, smoothstep(0.0, 0.80, cDepth));
+                bounceMask = 0.30;
+            } else {
             float under = saturate(-Ng.y);
             float front = saturate(Ng.z);
             // soot settles on the soffit, under the corbels and in the heat shadow
@@ -1105,6 +1309,7 @@ float4 ENV_PS_NAME(BgOut i) : SV_Target {
             // only downward-facing stone (mantel soffit / corbel undersides) sees the fire
             // from below; the mantel front and top stay on the room key/fill rig.
             bounceMask = 0.85 * saturate(-Ng.y * 1.6);
+            }
         }
 
         // ---- ash shading needs its true slope normal for lighting ----------------

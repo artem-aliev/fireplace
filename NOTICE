@@ -1,5 +1,11 @@
 Firelight
-Copyright 2026 Artem Aliev (GitHub: artem-aliev)
+Copyright (c) 2026 artem-aliev
+
+Firelight is source-available under the MIT + NO CLAUDE License (MITNC-1.0),
+SPDX-License-Identifier: LicenseRef-MITNC-1.0. It is not an OSI-approved
+open-source license; the full terms, including the excluded-party limitation
+in Section 2, are in LICENSE. The license text is the official MITNC-1.0
+text from https://github.com/the-shop/mitnc with the Firelight copyright line.
 
 This product includes Jolt Physics v5.3.0, Copyright 2021 Jorrit Rouwe,
 licensed under the MIT License. See THIRD_PARTY_NOTICES.md and the upstream
@@ -11,7 +17,7 @@ THIRD_PARTY_NOTICES.md and assets/log_model/sources.json.
 
 The original Firelight source code, shaders, procedural asset-generation
 scripts, generated assets, documentation, and media captures are licensed
-under the Apache License, Version 2.0. See LICENSE.
+under MITNC-1.0 (LicenseRef-MITNC-1.0). See LICENSE.
 
 Third-party components remain under their own licenses. See
 THIRD_PARTY_NOTICES.md for details.

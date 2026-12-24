@@ -159,17 +159,23 @@ firelight::world::WorldConfig GameSession::MakeConfig() {
     c.hearthFloorY = 0.012f;
     c.wallThickness = 0.03f;
     c.wallTopY = 0.80f;
-    // rack: prototype defaults (cx 1.10, half width 0.312, shelf 0.24, ...)
-    c.rackCenterX = 1.10f;
-    c.rackHalfWidth = 0.312f;
-    c.rackShelfY = 0.24f;
-    c.rackShelfThickness = 0.035f;
-    c.rackBackZ = -0.22f;
-    c.rackFrontZ = 0.25f;
-    c.rackBoardThickness = 0.025f;
-    c.rackSideHeight = 0.36f;
-    c.rackBackHeight = 0.36f;
-    c.rackLipHeight = 0.035f;
+    // [stage14 wood niche] The rack is no longer a cabinet standing in front of
+    // the wall: three thick timber shelves are built into the arched niche in
+    // the wall right of the fireplace (env_render.hlsl E_NICHE_* / E_SHELF_*).
+    // The 12 spares rest fully inside the recess (z -0.52..-0.02, facade at
+    // +0.035) with ~20 cm of air on both sides and ~4 cm between rows.
+    c.rackCenterX = 1.11f;
+    c.rackHalfWidth = 0.40f;
+    c.rackShelfY = 0.19f;
+    c.rackShelfThickness = 0.042f;
+    c.rackBackZ = -0.52f;
+    c.rackFrontZ = -0.02f;
+    c.rackBoardThickness = 0.025f;      // legacy cabinet field, no longer emitted
+    c.rackSideHeight = 0.36f;           // legacy cabinet field
+    c.rackBackHeight = 0.36f;           // legacy cabinet field
+    c.rackLipHeight = 0.035f;           // legacy cabinet field
+    c.rackRowPitch = 0.135f;
+    c.rackTierThickness = 0.035f;
     c.jitterDegrees = 10.0f;          // deterministic ±10 deg pickup yaw jitter
     c.jitterSeed = 417ull;
     c.workerThreads = 4;
@@ -198,6 +204,10 @@ void GameSession::Reset() {
     flameAcc_ = 0.0;
     accum_ = 0.0;
     burnTime_ = 0.0;
+    // [collapse waves] The next wave is wave 1 at t = kBurnWaveIntervalSec; the
+    // initial interval [0, interval) is wave 0 and must not rebuild anything (all targets
+    // are still pristine wood).
+    lastCollapseWave_ = 0;
     // [burn] Test/capture acceleration of the combustion clock only.
     // Physics, Jolt dt and rendering stay real-time; default (unset / 1.0)
     // is the production mass-sized burn (600 s for the 0.80 kg reference log).
@@ -219,6 +229,10 @@ void GameSession::Reset() {
     for (int i = 0; i < 16; ++i) shapeRevSeen_[i] = 0;
     fireRefValid_ = false;
     fireRef_ = Vec3{};
+    // [fire-wave stability] a new world starts a new flame-emission budget
+    fireRootEmissionBudget_ = 0.0;
+    fireRootBudgetValid_ = false;
+    fireRootBudgetBirthTime_ = 0.0;
     last_ = ActionInfo{};
     lastRefill_ = RefillReport{};
     hoverId_ = 0;
@@ -377,8 +391,15 @@ void GameSession::ConsumeLog(std::uint32_t id) {
     tb.nsrc = 0;
     for (ContactSource& s : tb.src) s = ContactSource{};
     burning_[id - 1] = false;
-    contactCache_[id].clear();
-    rootCache_[id].clear();
+    // [collapse waves] Keep the resting-support contact cache until the
+    // terminal stage-20 hull is really applied (next shared wave, or the
+    // end-of-fire flush in SyncBurnShapes).  Until then the body still has its
+    // stage-19 hull and is asleep; clearing the cache here would make it a
+    // sleeping log without recorded contacts for up to one wave interval.
+    // SyncBurnShapes clears both caches at the terminal SetShape, which
+    // activates the body so Jolt re-reports its real contacts before it sleeps
+    // again.  Thermal / flame / glow paths already skip consumed logs, so the
+    // retained cache never feeds heat or fire.
     noContactSteps_[id] = 0;
 }
 
@@ -393,24 +414,65 @@ void GameSession::ConsumeLog(std::uint32_t id) {
 // being touched; one rebuild then lets gravity settle it on the new hull.  The
 // old per-~3-s rebuild + wake-everything-in-reach policy was the visible micro
 // tremble.  Nothing here moves a body by hand: the pose stays the Jolt pose.
+//
+// [collapse waves] v0.2/v0.3 fed every log's continuously advancing target to
+// World::setLogBurn on every step, so each log crossed its own stage thresholds
+// at a different time; Jolt's SetShape(Activate) then woke the whole resting
+// contact island ~105 times instead of the ~20 shared pulses of the v0.1 600 s
+// burn.  The collider / mesh stage is now applied only on shared wall-clock
+// waves (kBurnWaveIntervalSec of the global burn clock); per-log mass-sized
+// horizons still drive heat, char colour and the final consumption deadline:
+//   * non-wave steps: burning logs are not reshaped at all; the applied stage
+//     is held exactly in both the collider and the rendered dimensions;
+//   * a wave step (shared wave index changed): every burning log snaps to its
+//     own current target stage in the SAME fixed step, forced even if a body is
+//     still awake (no split/delayed rebuild).  A light log therefore advances
+//     ~2 stages per wave and a heavy one ~1 - still one pile-wide pulse;
+//   * a log's own finish deadline still ends its burn/heat immediately, but its
+//     terminal stage-20 ember lump is applied at the next shared wave (so even
+//     the six final collapses ride the wave instead of adding six lone wakes
+//     within a few seconds of a wave).  The pause at ~stage 19 is a ~10 %
+//     volume difference from the final lump, still a low ember body, and its
+//     collider equals its rendered dimensions the whole time.  Once no burning
+//     member is left the remaining terminal lumps are flushed at once, so a
+//     fire always ends with every consumed log at stage 20;
+//   * logs enrolled later (refuel / rekindle) join the next global wave; their
+//     age / burnClock / burn are untouched, so distinct finish times remain.
+// The World-level staged/hysteretic policy stays as it was for direct API
+// callers; only the wave call passes applyWhileAwake=true.
 void GameSession::SyncBurnShapes() {
     if (!world_ || !world_->valid()) return;
-    // [mass-sized burn] No artificial serialization: every log's own mass-sized
-    // progress drives its own staged collapse through the unchanged World
-    // policy.  Logs reach their stage thresholds / consumption at their own
-    // deadlines (state changes are spread in time); if two pending rebuilds
-    // genuinely become due on the same fixed step (e.g. both already
-    // kBurnMaxPendingStages behind while awake) both are still applied, exactly
-    // as before.  An earlier attempt to force at most one rebuild per step was
-    // rejected: it doubled worst awake-step displacement (6.62 -> 14.93 mm) and
-    // rotation (30 -> 73 deg), i.e. visible jerk.
+    const long long wave = BurnWaveIndexAt(burnTime_);
+    const bool waveDue = (wave != lastCollapseWave_);
+    lastCollapseWave_ = wave;
+    bool anyBurning = false;
+    for (int i = 0; i < 16; ++i) if (burning_[i]) { anyBurning = true; break; }
+    // BurnedOut (or the very step the last member is consumed): no later wave
+    // will come for the fire, so terminal lumps must be complete now.
+    const bool flushTerminal = (phase_ != Phase::Burning) || !anyBurning;
     for (std::uint32_t id = 1; id <= 15; ++id) {
         const SimBody& tb = thermal_[(size_t)(id - 1)];
         float target = 0.0f;
-        if (tb.consumed) target = 1.0f;
-        else if (burning_[id - 1]) target = Clamp01((float)tb.burn);
-        else continue;                       // never-ignited wood stays pristine
-        if (!world_->setLogBurn(id, target)) continue;
+        bool apply = false, force = false;
+        if (tb.consumed) {
+            // Terminal low ember lump: next shared wave, not a lone off-wave
+            // wake at the finish deadline.  World::setLogBurn already applies
+            // t == 1 immediately (finalCollapse bypasses the awake gate).
+            if (!waveDue && !flushTerminal) continue;
+            target = 1.0f;
+            apply = true;
+        } else if (burning_[id - 1]) {
+            // Burning logs are reshaped ONLY at shared global waves.  Between
+            // waves the applied stage is held exactly (collider == visuals).
+            if (!waveDue) continue;
+            target = Clamp01((float)tb.burn);
+            apply = true;
+            force = true;                     // one island pulse per wave, no split/delayed rebuild
+        } else {
+            continue;                         // never-ignited wood stays pristine
+        }
+        if (!apply) continue;
+        if (!world_->setLogBurn(id, target, force)) continue;
         const std::uint64_t rev = world_->logShapeRevision(id);
         if (rev != shapeRevSeen_[id - 1]) {
             shapeRevSeen_[id - 1] = rev;
@@ -444,6 +506,7 @@ bool GameSession::TryRekindle() {
         last_.x = p.position.x; last_.y = p.position.y; last_.z = p.position.z;
         any = true;
     }
+    if (any) fireRootBudgetValid_ = false;   // [fire-wave stability] rekindle starts a fresh budget
     return any;
 }
 
@@ -690,6 +753,7 @@ bool GameSession::TryIgnite() {
     flameAcc_ = 0.0;
     flames_.clear();
     fireRoots_.clear();
+    fireRootBudgetValid_ = false;     // [fire-wave stability] first frame sets the budget
     fireRootPatchCount_ = 0;
     fireRootCandCount_ = 0;
     last_ = ActionInfo{};
@@ -1348,6 +1412,41 @@ void GameSession::UpdateFireRoots() {
         }
         if ((int)fireRoots_.size() >= kFinalMaxFireRoots) break;
     }
+
+    // [fire-wave stability] Bound the total flame-root emission so a wave's
+    // contact-cache regeneration cannot multiply the fire.  rawEmission is the
+    // sum over exactly the real roots just built (height * intensity); the
+    // budget may rise by at most kFireRootRiseAbsPerSec (ignition only) +
+    // kFireRootRiseRelPerSec * budget per combustion second and falls
+    // immediately to the raw value whenever the fire really loses emission.
+    // Intensities (not heights, positions, seeds or counts) are scaled, so
+    // every tongue stays anchored to its real Jolt contact and the normal
+    // heat/fire curves still drive the long-term brightness.  At the default
+    // burn scale the budget moves slowly enough that a contact refresh cannot
+    // flash; at a test-accelerated burn scale the same rule applies per
+    // combustion second, matching the accelerated fire.
+    constexpr double kFireRootRiseAbsPerSec = 4.0;    // emission units / combustion s, first 6 s only
+    constexpr double kFireRootRiseSeedSeconds = 6.0;  // natural ignition ramp window after ignite/rekindle
+    constexpr double kFireRootRiseRelPerSec = 0.06;   // +6 % of the current budget / combustion s
+    double rawEmission = 0.0;
+    for (const FireRoot& r : fireRoots_) rawEmission += (double)r.H * (double)r.intensity;
+    const double cdt = world_->config().fixedDt * burnScale_;
+    if (!fireRootBudgetValid_) {
+        fireRootEmissionBudget_ = rawEmission;
+        fireRootBudgetValid_ = true;
+        fireRootBudgetBirthTime_ = burnTime_;
+    } else if (rawEmission <= fireRootEmissionBudget_) {
+        fireRootEmissionBudget_ = rawEmission;                    // real drop / fade: immediate
+    } else {
+        const bool seedPhase = (burnTime_ - fireRootBudgetBirthTime_) < kFireRootRiseSeedSeconds;
+        const double absRise = seedPhase ? kFireRootRiseAbsPerSec : 0.0;
+        const double maxRise = (absRise + kFireRootRiseRelPerSec * fireRootEmissionBudget_) * cdt;
+        fireRootEmissionBudget_ = std::min(rawEmission, fireRootEmissionBudget_ + maxRise);
+    }
+    if (rawEmission > 1.0e-12 && fireRootEmissionBudget_ < rawEmission) {
+        const float gain = (float)(fireRootEmissionBudget_ / rawEmission);
+        for (FireRoot& r : fireRoots_) r.intensity *= gain;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1626,124 +1725,48 @@ void GameSession::BuildRenderState(GameRenderState& rs) const {
         }
     }
 
-    // right-hand rack: the Jolt static colliders labelled rack_* remain the
-    // authority for log support and collision.  [facade] Each collider is
-    // drawn as a group of chamfered boards and complemented with render-only
-    // joinery (corner posts, cap rails, cleats, pegs) so the piece reads as
-    // built timber furniture instead of five plain boxes.
-    //   RackBoxDraw::kind: 0 shelf/tier planks (grain X), 1 front lip, 2 posts/legs
-    //   (grain Y), 3 side/back boards (grain Y), 4 pegs (end grain), 5 cap rails,
-    //   6 cleats.  Nothing here changes the collider set.
+    // [stage14 wood niche] The rack is now architectural: three thick, rough
+    // timber shelves built into the arched wall niche.  The Jolt static slabs
+    // rack_shelf / rack_tier1_shelf / rack_tier2_shelf remain the single truth
+    // for log support; the renderer only dresses each slab as a small stack of
+    // thick, individually weathered planks (RackBoxDraw::kind 7 = rough shelf
+    // timber, long grain along X, end grain on the two ends).  The former
+    // cabinet joinery (posts, feet, caps, side/back boards, lip, pegs, cleats)
+    // is deliberately gone: nothing is drawn, supported or collidered outside
+    // the niche.  Carved stone corbels under these shelves live in the
+    // environment pass (envPropsSDF / K_STONE) at the same heights.
     rs.rackBoxCount = 0;
-    auto addRackBox = [&](float x0, float x1, float y0, float y1, float z0, float z1, int kind) -> bool {
+    auto addShelfPlank = [&](float x0, float x1, float yTop, float thick, float z0, float z1, int kind) -> bool {
         if (rs.rackBoxCount >= kFinalMaxRackBoxes) return false;
         RackBoxDraw& r = rs.rackBoxes[rs.rackBoxCount++];
-        r.x0 = x0; r.x1 = x1; r.y0 = y0; r.y1 = y1; r.z0 = z0; r.z1 = z1; r.kind = kind;
+        r.x0 = x0; r.x1 = x1; r.y0 = yTop - thick; r.y1 = yTop; r.z0 = z0; r.z1 = z1; r.kind = kind;
         return true;
     };
-    bool haveShelf = false;
-    float shx0 = 0, shx1 = 0, shz0 = 0, shz1 = 0, shTop = 0;     // shTop = underside of the base deck collider
-    float rackBoardTop = 0, tierTop[2] = { 0, 0 }, tierBot[2] = { 0, 0 };
+    int shelfIndex = 0;
     for (const firelight::world::StaticBox& b : world_->staticBoxes()) {
-        if (b.label.rfind("rack_", 0) != 0) continue;
-        const float bx0 = b.min.x, bx1 = b.max.x, by0 = b.min.y, by1 = b.max.y, bz0 = b.min.z, bz1 = b.max.z;
-        if (b.label == "rack_shelf") {
-            haveShelf = true; shx0 = bx0; shx1 = bx1; shz0 = bz0; shz1 = bz1; shTop = by0;
-            // base deck: four boards across the width, split along depth (thin air joints)
-            const int n = 4; const float gap = 0.0032f;
-            const float pd = (bz1 - bz0 - gap * (n - 1)) / n;
-            for (int i = 0; i < n; ++i) {
-                const float za = bz0 + i * (pd + gap);
-                addRackBox(bx0, bx1, by0 + ((i & 1) ? 0.0014f : 0.0f), by1, za, za + pd, 0);
-            }
-        } else if (b.label == "rack_front_lip") {
-            // front rail: two edge-jointed boards (a real seam in the middle)
-            const int n = 2; const float gap = 0.0026f;
-            const float pw = (bx1 - bx0 - gap * (n - 1)) / n;
-            for (int i = 0; i < n; ++i) {
-                const float xa = bx0 + i * (pw + gap);
-                addRackBox(xa, xa + pw, by0 + ((i & 1) ? 0.0012f : 0.0f), by1, bz0, bz1, 1);
-            }
-        } else if (b.label == "rack_left_board" || b.label == "rack_right_board") {
-            // side panel: two vertical boards edge to edge -> chamfers form a V-groove
-            rackBoardTop = std::max(rackBoardTop, by1);
-            const int n = 2;
-            const float pd = (bz1 - bz0) / n;
-            for (int i = 0; i < n; ++i) {
-                const float za = bz0 + i * pd;
-                addRackBox(bx0 + ((i & 1) ? 0.0012f : 0.0f), bx1, by0, by1, za, za + pd, 3);
-            }
-        } else if (b.label == "rack_back_board") {
-            // back panel: four tongue-and-groove boards
-            rackBoardTop = std::max(rackBoardTop, by1);
-            const int n = 4;
-            const float pw = (bx1 - bx0) / n;
-            for (int i = 0; i < n; ++i) {
-                const float xa = bx0 + i * pw;
-                addRackBox(xa, xa + pw, by0, by1, bz0 + ((i & 1) ? 0.0012f : 0.0f), bz1, 3);
-            }
-        } else if (b.label == "rack_tier1_shelf" || b.label == "rack_tier2_shelf") {
-            const int ti = (b.label == "rack_tier1_shelf") ? 0 : 1;
-            tierTop[ti] = by1; tierBot[ti] = by0;
-            const int n = 4; const float gap = 0.0032f;
-            const float pd = (bz1 - bz0 - gap * (n - 1)) / n;
-            for (int i = 0; i < n; ++i) {
-                const float za = bz0 + i * (pd + gap);
-                // top stays exactly at the collider support plane (cold logs rest on it)
-                addRackBox(bx0, bx1, by0 + ((i & 1) ? 0.0014f : 0.0f), by1, za, za + pd, 0);
-            }
-        }
-    }
-    if (haveShelf && shTop > 0.03f && rackBoardTop > shTop) {
-        const float deckBot = shTop;                         // underside of base deck
-        const float deckTop = deckBot + 0.035f;              // collider top of the base deck
-        // four full-height corner posts (render-only): they replace the old plain legs
-        // and wrap the panel corners, giving the rack a timber-frame silhouette.
-        const float ph = 0.0185f;
-        const float postTop = rackBoardTop + 0.024f;
-        const float cx[2] = { shx0 + 0.010f, shx1 - 0.010f };
-        const float cz[2] = { shz0 + 0.010f, shz1 - 0.010f };
-        for (int a = 0; a < 2; ++a) for (int b = 0; b < 2; ++b) {
-            addRackBox(cx[a] - ph, cx[a] + ph, 0.018f, postTop, cz[b] - ph, cz[b] + ph, 2);
-            // foot block seated on the hearth
-            addRackBox(cx[a] - ph - 0.004f, cx[a] + ph + 0.004f, 0.0f, 0.024f, cz[b] - ph - 0.004f, cz[b] + ph + 0.004f, 2);
-        }
-        // cap rails between the posts: back rail runs along X, the two side caps along Z
-        const float railBot = rackBoardTop - 0.014f, railTop = rackBoardTop + 0.020f;
-        addRackBox(shx0 + 2.0f * ph, shx1 - 2.0f * ph, railBot, railTop, shz0 - 0.007f, shz0 + 0.035f, 5);
-        addRackBox(shx0 - 0.007f, shx0 + 0.033f, railBot, railTop, shz0 + 2.0f * ph, shz1 - 2.0f * ph, 5);
-        addRackBox(shx1 - 0.033f, shx1 + 0.007f, railBot, railTop, shz0 + 2.0f * ph, shz1 - 2.0f * ph, 5);
-        // cleats (shelf brackets) under both tiers against the inner faces of the side panels
-        const float xL = shx0 + 0.025f, xR = shx1 - 0.025f;  // inner faces of the side boards
-        for (int ti = 0; ti < 2; ++ti) {
-            if (tierTop[ti] <= 0.0f) continue;
-            const float cb = tierBot[ti] - 0.026f, ct = tierBot[ti];
-            for (int side = 0; side < 2; ++side) {
-                const float cxa = (side == 0) ? xL : xR - 0.026f;
-                addRackBox(cxa, cxa + 0.026f, cb, ct, shz0 + 0.034f, shz0 + 0.080f, 6);   // back cleat
-                addRackBox(cxa, cxa + 0.026f, cb, ct, shz1 - 0.080f, shz1 - 0.034f, 6);   // front cleat
-            }
-        }
-        // carved pegs: chamfered end-grain plugs standing proud of posts / side panels
-        // at every joint (deck, both tiers, cap rail).
-        float pegY[4] = { deckBot + 0.0175f, tierBot[0] + 0.006f, tierBot[1] + 0.006f, rackBoardTop + 0.003f };
-        const float pgr = 0.0068f;
-        for (int k = 0; k < 4; ++k) {
-            // front faces of the two front posts (+Z)
-            for (int a = 0; a < 2; ++a)
-                addRackBox(cx[a] - pgr, cx[a] + pgr, pegY[k] - pgr, pegY[k] + pgr, cz[1] + ph - 0.001f, cz[1] + ph + 0.0065f, 4);
-            // outer side faces of front & back posts
-            for (int b = 0; b < 2; ++b) {
-                addRackBox(cx[0] - ph - 0.0065f, cx[0] - ph + 0.001f, pegY[k] - pgr, pegY[k] + pgr, cz[b] - pgr, cz[b] + pgr, 4);
-                addRackBox(cx[1] + ph - 0.001f, cx[1] + ph + 0.0065f, pegY[k] - pgr, pegY[k] + pgr, cz[b] - pgr, cz[b] + pgr, 4);
-            }
-        }
-        // two extra pegs along each side panel at the shelf lines
-        const float sidePegY[3] = { deckTop - 0.017f, tierBot[0] + 0.006f, tierBot[1] + 0.006f };
-        for (int k = 0; k < 3; ++k) {
-            addRackBox(shx0 - 0.0065f, shx0 + 0.001f, sidePegY[k] - pgr, sidePegY[k] + pgr, 0.5f * (shz0 + shz1) - pgr, 0.5f * (shz0 + shz1) + pgr, 4);
-            addRackBox(shx1 - 0.001f, shx1 + 0.0065f, sidePegY[k] - pgr, sidePegY[k] + pgr, 0.5f * (shz0 + shz1) - pgr, 0.5f * (shz0 + shz1) + pgr, 4);
-        }
+        if (b.label != "rack_shelf" && b.label != "rack_tier1_shelf" && b.label != "rack_tier2_shelf") continue;
+        const float bx0 = b.min.x, bx1 = b.max.x, by1 = b.max.y, bz0 = b.min.z, bz1 = b.max.z;
+        const float fullT = by1 - b.min.y;                    // collider slab thickness
+        const float D = bz1 - bz0;                            // slab depth (~0.50 m)
+        // Three thick edge-glued boards running the full width, laid front to
+        // back.  Every board's TOP stays exactly on the collider support plane
+        // (cold logs rest on it); only the undersides, thickness, front
+        // overhang and tone vary, so the shelf reads as hand-sawn timber laid
+        // on the stone corbels instead of a machined MDF box.
+        const int si = std::clamp(shelfIndex, 0, 2);
+        // tiny deterministic per-tier variation: front overhang and board cuts
+        const float frontOver[3] = { 0.0070f, 0.0035f, 0.0055f };
+        const float tScale[3][3] = { { 0.80f, 0.92f, 1.06f }, { 0.86f, 0.95f, 1.08f }, { 0.82f, 0.93f, 1.05f } };
+        const float zCuts[3][2] = { { 0.315f, 0.660f }, { 0.295f, 0.650f }, { 0.330f, 0.675f } };
+        const float gap = 0.0016f;
+        const float zA = bz0;
+        const float zB = bz0 + D * zCuts[si][0];
+        const float zC = bz0 + D * zCuts[si][1];
+        const float zD = bz1 + frontOver[si];
+        addShelfPlank(bx0, bx1, by1, fullT * tScale[si][0], zA, zB - gap, 7);
+        addShelfPlank(bx0, bx1, by1, fullT * tScale[si][1], zB + gap, zC - gap, 7);
+        addShelfPlank(bx0, bx1, by1, fullT * tScale[si][2], zC + gap, zD, 7);
+        ++shelfIndex;
     }
 
     const int nf = std::min((int)flames_.size(), kFinalMaxFlames);

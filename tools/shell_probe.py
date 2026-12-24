@@ -1,4 +1,4 @@
-"""External Win32 observer for the Firelight v0.3 shell.
+"""External Win32 observer for the Firelight v0.4 shell.
 
 Launches an isolated Firelight process, records when its visible top-level
 windows actually appear, reads their real Win32 styles/rectangles and captures
@@ -159,7 +159,7 @@ def window_info(hwnd: int) -> dict:
         "client": [cr.right, cr.bottom],
         "client_origin_in_window": [cr.left, cr.top],
         "is_splash": cls == "FirelightSplash",
-        "is_game": title.startswith("Firelight v0.3 |"),
+    "is_game": title.startswith("Firelight v0.4 |"),
     }
 
 

@@ -518,8 +518,8 @@ bool BuildCaptureState(GameSession& s, const Options& o) {
     }
     // [burn] combustion-clock helpers for the 600 s burn and its refuel states
     auto logBurnState = [&](const char* what) {
-        LogF("capture[%s]: burnClock=%.3f phase=%ls burning=%d consumed=%d embers=%d emberHeat=%.4f fuelEnd=%.2f meanHeat=%.4f meanBurn=%.4f flames=%zu roots=%zu",
-             what, s.BurnTime(), PhaseName(s.GetPhase()), s.BurningCount(), s.ConsumedCount(), s.EmberCount(), s.EmberHeat(), s.FuelEndTime(), s.MeanHeat(), s.MeanBurn(), s.Flames().size(), s.FireRoots().size());
+        LogF("capture[%s]: burnClock=%.3f phase=%ls burning=%d consumed=%d embers=%d emberHeat=%.4f fuelEnd=%.2f meanHeat=%.4f meanBurn=%.4f flames=%zu roots=%zu rootEmission=%.4f",
+             what, s.BurnTime(), PhaseName(s.GetPhase()), s.BurningCount(), s.ConsumedCount(), s.EmberCount(), s.EmberHeat(), s.FuelEndTime(), s.MeanHeat(), s.MeanBurn(), s.Flames().size(), s.FireRoots().size(), s.FireRootEmissionSum());
     };
     auto advanceBurningTo = [&](double target, int maxSteps) {
         int n = 0;
@@ -893,7 +893,7 @@ int RunCapture(const Options& o, IWICImagingFactory* wic, const Paths& paths) {
 // -----------------------------------------------------------------------------
 // Live window
 // -----------------------------------------------------------------------------
-constexpr wchar_t kWindowClass[] = L"FirelightV03Game";
+constexpr wchar_t kWindowClass[] = L"FirelightV04Game";
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 16;
 
@@ -1078,7 +1078,7 @@ void RefreshTitle(App* a) {
     float yaw = 0, pitch = 0; s.AimAngles(yaw, pitch);
     float jit = s.IsHolding() ? s.World().heldJitterYaw(s.HoldId()) * 57.29578f : 0.0f;
     wchar_t buf[768] = {};
-    swprintf_s(buf, L"Firelight v0.3 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | hover=%u | rack=%d | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
+    swprintf_s(buf, L"Firelight v0.4 | placed=%d/3 | settled=%d | asleep=%d/15 | phase=%ls | held=%u | hover=%u | rack=%d | aim=(%.3f,%.3f) | yaw=%d | pitch=%d | jitter=%d | bt=%.2f | burning=%d | ash=%d | end=%.2f | embers=%.3f",
                s.FreshPlacedCount(), s.FreshPlacedSettledCount(), s.AsleepCount(), PhaseName(s.GetPhase()), s.HoldId(), s.HoverId(), s.RackRemainingCount(), ax, az,
                (int)std::lround(yaw), (int)std::lround(pitch), (int)std::lround(jit), s.BurnTime(), s.BurningCount(), s.ConsumedCount(), s.FuelEndTime(), s.EmberHeat());
     if (wcscmp(a->lastTitle, buf) != 0) {
@@ -2199,7 +2199,7 @@ int RunInteractive(App* a, SplashScreen* splash, firelight::startup::ProgressSin
 }
 
 void UsageToLog() {
-    LogA("Firelight.exe [options]  (v0.3: portable single-file build; borderless-fullscreen GUI shell with startup splash; point-select any spare in the rack, R reloads the rack; per-log mass-sized burn; refuel, rekindle; collider-synchronized shrink; contact-rooted char, fused ember bed, timber rack and masonry)");
+    LogA("Firelight.exe [options]  (v0.4: portable single-file build; borderless-fullscreen GUI shell with startup splash; arched wood niche with three timber shelves and 12 pickable spares, R reloads the rack; per-log mass-sized burn with shared 32 s collapse waves; soft-ash landing; fire-root emission budget; refuel, rekindle; collider-synchronized shrink; contact-rooted char, fused ember bed and masonry)");
     LogA("  Live game (default): Win32 window + D3D11 (hardware GPU, else WARP software) + Jolt CPU physics + GDI+ HUD");
     LogA("    --fullscreen            default: borderless WS_POPUP fullscreen on the primary monitor (no title bar, not topmost)");
     LogA("    --windowed [WxH]        normal resizable window with title bar (client default 1440x810, fitted to the work area)");

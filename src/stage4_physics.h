@@ -1,4 +1,4 @@
-﻿// Firelight 3D -- true 3D rigid-body firewood simulation.
+// Firelight 3D -- true 3D rigid-body firewood simulation.
 //
 // Backend: JoltPhysics 5.3.0 (MIT), convex-hull rigid bodies inscribed in
 // tapered cylinders (20 facets per end ring), linear-cast continuous collision
@@ -276,21 +276,34 @@ struct WorldConfig {
     float wallThickness = 0.08f;
     float wallTopY = 0.92f;
 
-    float rackCenterX = 1.10f;
-    float rackHalfWidth = 0.312f;
-    float rackShelfY = 0.24f;
-    float rackShelfThickness = 0.035f;
-    float rackBackZ = -0.22f;
-    float rackFrontZ = 0.25f;
+    // [stage14 wood niche] The twelve spares live on three thick shelves inside
+    // an arched wall niche to the right of the fireplace (env_render.hlsl).
+    // There is no cabinet: the static colliders are only the three horizontal
+    // shelf slabs (ids 1010 / 1015 / 1016), no side/back/lip boards or legs.
+    //   niche opening : x 0.630..1.590, y 0.000..0.580 (same sill/crown as the
+    //                   firebox), arched soffit, back wall z = -0.520
+    //   shelves       : x 0.710..1.510, z -0.520..-0.020, tops 0.190 / 0.3255 /
+    //                   0.4605, thickness 0.042 / 0.035 / 0.035
+    //   spares        : three rows of 5 / 4 / 3 split wedges, long axis +Z,
+    //                   resting ~0.5 mm above their shelf, fully inside the niche.
+    float rackCenterX = 1.11f;
+    float rackHalfWidth = 0.40f;
+    float rackShelfY = 0.19f;
+    float rackShelfThickness = 0.042f;
+    float rackBackZ = -0.52f;            // rear edge of the shelf slabs / niche back wall
+    float rackFrontZ = -0.02f;           // front edge of the shelf slabs
+    // Legacy cabinet fields: still validated for configuration compatibility but
+    // no longer emitted as colliders (kept positive so old configs stay valid).
     float rackBoardThickness = 0.025f;
     float rackSideHeight = 0.36f;
     float rackBackHeight = 0.36f;
     float rackLipHeight = 0.035f;
-    // [splitwood] Three-tier display rack.  The original close-packed
-    // cylinders needed only one shelf; split wedges are asymmetric and cannot
-    // form stable round-log grooves, so each row gets a real supporting slat.
-    float rackRowPitch = 0.1065f;
-    float rackTierThickness = 0.012f;
+    // [splitwood] Three rows on three separate shelves.  Split wedges are
+    // asymmetric and cannot form stable round-log grooves, so each row has its
+    // own support.  The taller pitch leaves ~3.5 cm of open shadow between rows
+    // and ~6 cm of air between the top logs and the niche crown.
+    float rackRowPitch = 0.135f;
+    float rackTierThickness = 0.035f;
 };
 
 // Owns one deterministic Jolt PhysicsSystem with 15 tapered logs
@@ -372,10 +385,17 @@ public:
     //  * the next stage is rebuilt only when the body is asleep, or when an
     //    in-world body's target is already kBurnMaxPendingStages ahead (or the
     //    final t == 1 consumption, applied immediately);
+    //  * applyWhileAwake is the explicit exception used by the session's shared
+    //    collapse waves: at a wave boundary EVERY burning log snaps to its own
+    //    current target stage in the same fixed step, even a body that is still
+    //    settling from the previous wave.  Without it, a single awake body
+    //    would defer its rebuild to a later step and split the wave into new,
+    //    desynchronised wake pulses.  Normal callers keep the default (false)
+    //    and therefore the hysteretic staged policy above;
     //  * one rebuild changes the hull, volume-derived mass/inertia and wakes
     //    only this body; Jolt's own contact processing wakes the bodies that
     //    really rest on it while it settles.  No sphere-of-influence wake.
-    bool setLogBurn(std::uint32_t logId, float consumed);
+    bool setLogBurn(std::uint32_t logId, float consumed, bool applyWhileAwake = false);
 
     // Applied deformation state / monotone rebuild counter (bumped whenever
     // the Jolt shape was really replaced).
